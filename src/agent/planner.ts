@@ -416,7 +416,8 @@ export function quickSearch(raw: string): Search | undefined {
   // Short catalogue requests can use the authenticated search tool directly.
   const category = words
     .replace(/^what (?:do )?you have(?: in| for)? /, '')
-    .replace(/ (?:food|dishes|options|cuisine)$/, '');
+    .replace(/ (?:dishes|options|cuisine)$/, '')
+    .replace(/(?<!street) food$/, '');
   const cuisine =
     /^(?:(non[ -]?veg(?:etarian)?|veg(?:etarian)?) )?(chinese|south indian|north indian|desserts?|street food|seafood|healthy)$/.exec(
       category,
@@ -428,7 +429,7 @@ export function quickSearch(raw: string): Search | undefined {
     };
   if (/^non[ -]?veg(?:etarian)?$/.test(category)) return { veg: false };
   const match = words.match(
-    /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:hyderabadi )?(?:paneer |chicken |mutton |egg )?(?:dum )?biryani|(?:chicken |paneer )?malai tikka|(?:butter |chettinad |kung pao )?chicken|chicken kathi roll|paneer|rice|(?:prawn|shrimp|chicken|fish) curry|(?:egg |schezwan )?fried rice|(?:lemon |jeera )rice|rasmalai|masala dosa|dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|pizza|burger|idli|noodles|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,
+    /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:hyderabadi )?(?:paneer |chicken |mutton |egg )?(?:dum )?biryani|(?:chicken |paneer )?malai tikka|(?:butter |chettinad |kung pao )?chicken|chicken kathi roll|paneer|rice|(?:prawn|shrimp|chicken|fish) curry|(?:egg |schezwan )?fried rice|(?:lemon |jeera )rice|rasmalai|masala dosa|dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|chole bhature|pizza|burger|idli|noodles|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,
   );
   if (!match) return;
   const [, spice, diet, dish, price, eta] = match;

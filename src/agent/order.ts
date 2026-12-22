@@ -25,6 +25,7 @@ type Cart = {
   constraints: Limits;
 };
 type Dish = {
+  restaurant_id: string;
   id: string;
   name: string;
   restaurant_name: string;
@@ -46,6 +47,7 @@ export type Memory = {
   hinglish?: boolean;
   pending?: Pending;
   shownCartVersion?: number;
+  choicesVersion?: number;
   related?: { prompt: string; filters: Search; servings: number };
   choices?: (Dish & { servings?: number })[];
   limits?: Limits;
@@ -155,7 +157,13 @@ export async function runTurn(input: Input) {
   let memory: Memory = { text: '' };
   const preview = async () =>
     review(await tools.call<Preview>('preview_order', { constraints: limits }), user.session);
-  async function edit(action: string, dish_id: string, count: number, replace?: string) {
+  async function edit(
+    action: string,
+    dish_id: string,
+    count: number,
+    replace?: string,
+    extra: { dish_id: string; quantity: number }[] = [],
+  ) {
     cart = await tools.call<Cart>('add_to_cart', {
       action,
       dish_id,
@@ -163,6 +171,7 @@ export async function runTurn(input: Input) {
       constraints: limits,
       expected_version: cart.version,
       ...(replace ? { replace_dish_id: replace } : {}),
+      ...(extra.length ? { additional_items: extra } : {}),
     });
     emit({ type: 'cart', cart });
     if (!cart.lines.length) return { text: 'Your cart is empty.', limits: {} };
@@ -250,6 +259,61 @@ export async function runTurn(input: Input) {
         'I can help find food while respecting your saved limits. Which dish would you like?',
       );
     if (/^(?:do not|don’t|don't|cancel|never|no,)/.test(s)) return { text: 'I left your cart unchanged.' };
+    // Only a complete command can select the last displayed list. A row
+    // number is different from a quantity and neither is approval.
+    const selection = normalized
+      .toLowerCase()
+      .trim()
+      .replace(/[.!।]+$/, '')
+      .replace(/\s+/g, ' ');
+    const group =
+      /^(?:please )?(?:add|select|take|choose|order) (?:the )?(all(?: (?:of them|three|3|two|2))?|both)(?: options| dishes| items)?(?: to (?:my |the )?cart)?(?: please)?$/.exec(
+        selection,
+      );
+    const hindi = /^(?:sab|saare|sare|teenon?|tino|dono)(?: ko)? add (?:karo|kar do)$/.test(selection);
+    const numbered =
+      /^(?:please )?add (?:options? )?([123](?:(?:, ?(?:and )?| and | & | \+ )[123]){1,2})(?: please)?$/.exec(
+        selection,
+      );
+    if (group || hindi || numbered) {
+      const list = last.choices;
+      if (!list?.length)
+        throw new Guidance('There is no current list. Which dish or cuisine would you like?');
+      if (last.choicesVersion !== cart.version)
+        throw new Guidance('Your cart changed since those suggestions. Please search again.');
+      const positions = numbered
+        ? Array.from(numbered[1].matchAll(/\d/g), (m) => Number(m[0]) - 1)
+        : list.map((_, i) => i);
+      const wanted = group?.[1] ?? selection;
+      const countMismatch =
+        !numbered &&
+        ((/three|3|teeno|tino/.test(wanted) && list.length !== 3) ||
+          (/both|two|2|dono/.test(wanted) && list.length !== 2));
+      const clarify = (text: string) => ({ text, choices: list, choicesVersion: last.choicesVersion });
+      if (countMismatch || new Set(positions).size !== positions.length || positions.some((n) => !list[n]))
+        return clarify('Which of the listed options would you like? Use each option number once.');
+      const chosen = positions.map((n) => list[n]);
+      if (chosen.some((d) => d.restaurant_id !== (cart.restaurant_id ?? chosen[0].restaurant_id)))
+        return clarify(
+          'One order can only contain dishes from one restaurant. Nothing was added. Which option should I add?',
+        );
+      const [first, ...others] = chosen;
+      try {
+        return await edit(
+          'add',
+          first.id,
+          first.servings ?? 1,
+          undefined,
+          others.map((d) => ({ dish_id: d.id, quantity: d.servings ?? 1 })),
+        );
+      } catch (err) {
+        if (err instanceof Guidance && err.code === 'over_budget' && cart.version === last.choicesVersion)
+          return clarify(err.message + ' Which option would you like instead?');
+        throw err;
+      }
+    }
+    if (/^(?:please )?(?:add|select|take|choose|order) (?:the )?(?:all|both)\b/.test(selection))
+      throw new Guidance('Which option numbers should I add?');
     const lineEdit = /^set (d\d{4}) to (\d{1,2})$/.exec(s);
     if (lineEdit) {
       const id = lineEdit[1].toUpperCase();
@@ -264,6 +328,7 @@ export async function runTurn(input: Input) {
         if (!bare) {
           return {
             text: 'Which option would you like ' + amount + ' of?',
+            choicesVersion: last.choicesVersion,
             choices: last.choices.map((d) => ({ ...d, servings: amount })),
           };
         }
@@ -545,6 +610,7 @@ export async function runTurn(input: Input) {
     if (wantsItem && !venueOnly && !usedBackup && !usual && !filtered && !groupDish)
       return edit(swap ? 'swap' : 'add', options[0].id, count, source?.dish_id);
     return {
+      choicesVersion: cart.version,
       choices: options.map((d) => ({ ...d, servings: count })),
       text:
         notice +

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { app } from '../src/server-pg.js';
+import { app } from './http-fixture.js';
 
 const profile = {
   city: 'Bengaluru',

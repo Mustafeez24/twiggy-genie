@@ -58,9 +58,13 @@ export function tighten(...limits: Limits[]): Limits {
   };
 }
 
-export const edit = z.strictObject({
+const cartLine = z.strictObject({
   dish_id: z.string().regex(/^D\d{4}$/),
   quantity: z.number().int().min(1).max(20).optional(),
+});
+
+export const edit = cartLine.extend({
+  additional_items: z.array(cartLine).min(1).max(2).optional(),
   action: z.enum(['add', 'set', 'remove', 'swap']).optional(),
   replace_dish_id: z
     .string()

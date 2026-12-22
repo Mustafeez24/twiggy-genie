@@ -2,7 +2,7 @@ import { mealWindow } from '../src/agent/suggestions.js';
 import { describe, it, beforeAll, afterAll, afterEach, beforeEach, vi, expect } from 'vitest';
 import request from 'supertest';
 import * as store from './guard-store.js';
-import { app } from '../src/server-pg.js';
+import { app } from './http-fixture.js';
 import { enabled } from '../src/sarvam/client.js';
 vi.hoisted(() => {
   process.env.NODE_ENV = 'test';

@@ -793,3 +793,91 @@ it('blocks unsupported profile and tool allergen labels rather than implying a m
     'unknown_allergen',
   );
 }, 60000);
+
+describe('Multiple displayed options', { timeout: 120000 }, () => {
+  it('adds all three late-night picks in a single edit and waits for a fresh yes', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 1000 });
+    const suggestions = await import('../src/agent/suggestions.js');
+    const meal = vi
+      .spyOn(suggestions, 'mealWindow')
+      .mockReturnValue({ meal: 'Late-night picks', cuisine: 'Street Food' });
+    let list;
+    try {
+      list = await a.chat('Ideas for now');
+    } finally {
+      meal.mockRestore();
+    }
+    expect(list.choices.map((d: any) => d.name)).toEqual([
+      'Chicken Kathi Roll (Regular)',
+      'Pani Puri (Special)',
+      'Pani Puri (Large)',
+    ]);
+    const r = await a.chat('add all three');
+    expect(r.events.map((e: any) => e.tool)).toEqual(['view_cart', 'add_to_cart', 'preview_order']);
+    expect(r.cart.lines.map((l: any) => l.dish_id).sort()).toEqual(list.choices.map((d: any) => d.id).sort());
+    expect(r.cart.lines.every((l: any) => l.quantity === 1)).toBe(true);
+    expect(r.cart.total).toBe(276);
+    expect(r.review.stage).toBe(0);
+    expect(await a.orders()).toEqual([]);
+    expect((await a.chat('no')).review).toBeNull();
+    expect(await a.orders()).toEqual([]);
+  });
+  it('retains the list after exceeding the combined budget and accepts a subset', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 250 });
+    await a.chat('Street Food');
+    const r = await a.chat('add all 3');
+    expect(r.reply).toContain('₹276');
+    expect(r.cart.lines).toEqual([]);
+    expect(r.review).toBeNull();
+    const next = await a.chat('add 1 and 3');
+    expect(next.cart.lines).toHaveLength(2);
+    expect(next.cart.total).toBe(184);
+    expect(next.review.stage).toBe(0);
+    expect(await a.orders()).toEqual([]);
+  });
+  it('clarifies mixed restaurants, repeated positions and missing lists', async () => {
+    const a = await customer();
+    expect((await a.chat('add all')).review).toBeNull();
+    const list = await a.chat('chole bhature');
+    expect(new Set(list.choices.map((d: any) => d.restaurant_id)).size).toBeGreaterThan(1);
+    for (const command of ['add all three', 'add 1 and 1', 'add both']) {
+      const r = await a.chat(command);
+      expect(r.reply.match(/\?/g)).toHaveLength(1);
+      expect(r.cart.lines).toHaveLength(0);
+      expect(r.review).toBeNull();
+    }
+    expect((await a.chat('add 1 and 2')).cart.total).toBe(368);
+  });
+  it('rejects a changed cart, a repeat after review and ambiguous instructions', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 1000 });
+    const list = await a.chat('street food');
+    await a.add(list.choices[0].id);
+    expect((await a.chat('add all')).cart.lines).toHaveLength(1);
+    await a.chat('street food');
+    const r = await a.chat('teeno add karo');
+    expect(r.cart.total).toBe(368);
+    expect((await a.chat('add all three')).cart.total).toBe(368);
+    await a.chat('street food');
+    expect((await a.chat('add all except the third')).cart.total).toBe(368);
+    expect(await a.orders()).toEqual([]);
+  });
+  it('rejects the whole MCP change for a blocked, duplicate, unavailable or invalid extra line', async () => {
+    const a = await customer({ budget: 1000 });
+    for (const extra of [
+      { dish_id: 'D0010' },
+      { dish_id: 'D0002' },
+      { dish_id: 'D0001' },
+      { dish_id: 'D9999' },
+      { dish_id: 'D0003', quantity: 0 },
+      { dish_id: 'D0003', price: 1 },
+    ]) {
+      await a.unchanged('add_to_cart', { dish_id: 'D0001', additional_items: [extra] });
+    }
+    await a.add('D0001');
+    await a.unchanged('add_to_cart', {
+      dish_id: 'D0001',
+      action: 'remove',
+      additional_items: [{ dish_id: 'D0003' }],
+    });
+  });
+});

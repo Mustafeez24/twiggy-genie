@@ -6,7 +6,7 @@
 | M2 Commerce | `src/commerce-pg.ts`, `scripts/seed.ts` | Seed and ordering scenarios passed | Neon seed verified | Verify hosted filters and ETA |
 | M3 MCP | `src/mcp/server.ts`, `src/mcp/outputs.ts` | SDK discovered all eight tools over HTTP | Local app only | Check hosted endpoint with a real client |
 | M4 Agent | `src/agent/order.ts`, `src/agent/planner.ts` | Chat and consent tests passed | One Gemini search reported by developer | Verify multi-turn live quality |
-| M5 Guardrails | `src/commerce-pg.ts` | 50 guard checks passed | Local app only | Hidden cases unknown |
+| M5 Guardrails | `src/commerce-pg.ts` | 55 guard checks passed | Local app only | Hidden cases unknown |
 | M6 Evaluation | `scripts/eval.ts`, `scripts/evaluation/` | 20/25 with models disabled, 3 failed, 2 for review | Pending | Verify quota and measure at least 25 cases |
 | G1 trace | `src/agent/chat.ts`, `src/web/main.tsx` | Local streamed tool events and answer lines | Pending | Check host buffering |
 | G2 suggestions | `src/agent/suggestions.ts` | Owner isolation and eligibility checks passed | Pending | Try after simulated delivery |
@@ -14,6 +14,14 @@
 | Hinglish | `src/agent/hinglish.ts` | Controller and Chromium checks passed | Pending | Try free-form variations |
 | Meal suggestions | `src/agent/suggestions.ts` | Five time windows and results checked | Pending | Check hosted UI |
 | Voice and backup | `src/sarvam/`, `src/web/Voice.tsx` | Simulated providers and browser audio passed | Disabled | Keep off until requested |
+
+## Multi-item ordering and CI follow-up · 23 Dec 2026 IST
+
+The previous GitHub run on `ba685da` hit 17 five-second test timeouts. Five integration suites now share a loopback listener within each file and close it after the suite. The provider stubs, real MCP path and assertions remain in place. The default CI timeout for tests without their own timeout is 15 seconds. A fresh hosted run is pending.
+
+The local suite passed 126 tests with one optional import check skipped, plus 14 browser tests. A fixed late-night meal window reproduced three eligible Bengaluru suggestions at ₹92 each. One MCP edit produced a ₹276 preview. Declining left zero orders. Other checks cover combined budgets, duplicates, blocked items, stale lists and restaurant mismatches.
+
+Suggested commit `fix: add multiple suggestions atomically and reuse HTTP listeners in integration tests`.
 
 ## Release rehearsal · 23 Dec 2026 IST
 

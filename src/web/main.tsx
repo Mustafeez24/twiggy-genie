@@ -36,6 +36,7 @@ type Message = { role: 'user' | 'assistant'; text: string; alternative?: string 
 type Review = { turn: string; stage: number; expires: number };
 type Trace = { step: number; tool: string; state: string; duration_ms?: number };
 type Choice = {
+  restaurant_id: string;
   servings?: number;
   id: string;
   name: string;
@@ -322,6 +323,12 @@ function App() {
     }
   }
 
+  const bundleTotal = choices.reduce((sum, d) => sum + d.price * (d.servings ?? 1), 0);
+  const canAddAll =
+    choices.length > 1 &&
+    choices.every((d) => d.restaurant_id === choices[0].restaurant_id) &&
+    (!cart?.restaurant_name || cart.restaurant_name === choices[0].restaurant_name) &&
+    bundleTotal + (cart?.total ?? 0) <= profile.budget;
   const count = cart?.lines.reduce((n, l) => n + l.quantity, 0) ?? 0;
   const edit = () => setModal('profile');
   const cartView = (
@@ -525,6 +532,13 @@ function App() {
                               </div>
                             </div>
                           ))}
+                          {canAddAll && (
+                            <div className="localIdeas">
+                              <button disabled={busy} onClick={() => send('Add all ' + choices.length)}>
+                                <Plus size={14} /> Add all {choices.length} · ₹{bundleTotal}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ) : m.alternative && i === messages.length - 1 ? (
                         <div>

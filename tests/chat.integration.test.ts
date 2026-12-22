@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import request from 'supertest';
-import { app } from '../src/server-pg.js';
+import { app } from './http-fixture.js';
 
 const generate = vi.hoisted(() => vi.fn());
 vi.mock('@google/genai', () => ({

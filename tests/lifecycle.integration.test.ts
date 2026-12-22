@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { app } from '../src/server-pg.js';
+import { app } from './http-fixture.js';
 import { allTools, track } from '../src/commerce-pg.js';
 import { query, transaction } from '../src/db.js';
 import { cancelOrder, transitions } from '../src/lifecycle.js';

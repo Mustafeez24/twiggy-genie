@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import request from 'supertest';
-import { app } from '../src/server-pg.js';
+import { app } from './http-fixture.js';
 import { query } from '../src/db.js';
 
 const user = { city: 'Bengaluru', diet: 'veg', budget: 500, allergens: ['peanut'] };

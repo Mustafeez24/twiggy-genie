@@ -123,3 +123,20 @@ test('need 2 updates a single reviewed line and requires fresh approval', async 
   await send('no');
   await expect(page.locator('.answer').last()).toContainText('No order placed');
 });
+
+test('multiple suggestions create a single review with a combined total', async ({ page }) => {
+  await page.goto('/');
+  const input = page.getByLabel('Message Genie');
+  await input.fill('street food');
+  await input.press('Enter');
+  const all = page.getByRole('button', { name: /Add all 3/ });
+  await expect(all).toBeVisible();
+  const total = (await all.innerText()).match(/₹\d+/)?.[0];
+  expect(total).toBeTruthy();
+  await all.click();
+  await expect(page.locator('.approvals')).toBeVisible();
+  await expect(page.locator('.answer').last()).toContainText(total + ' total');
+  await expect(page.locator('.tracker')).toHaveCount(0);
+  await page.getByRole('button', { name: 'No, keep cart' }).click();
+  await expect(page.locator('.answer').last()).toContainText('No order placed');
+});

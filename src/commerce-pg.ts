@@ -210,7 +210,19 @@ function summarizeCart(c: any, p: Profile) {
 export async function add(userId: string, dishId: string, quantity = 1, opts: unknown = {}) {
   const parsed = edit.safeParse({ ...(opts as object), dish_id: dishId, quantity });
   if (!parsed.success) throw new CommerceError('invalid_edit', 'Check dish, quantity and cart options.');
-  const { action = 'add', replace_dish_id, expected_version, constraints } = parsed.data;
+  const {
+    action = 'add',
+    replace_dish_id,
+    expected_version,
+    constraints,
+    additional_items = [],
+  } = parsed.data;
+  if (additional_items.length && (action !== 'add' || replace_dish_id))
+    throw new CommerceError('invalid_edit', 'Multiple dishes can only be added together.');
+  const requested = [{ dish_id: dishId, quantity }, ...additional_items];
+  const ids = requested.map((line) => line.dish_id);
+  if (new Set(ids).size !== ids.length)
+    throw new CommerceError('duplicate_dish', 'Use one quantity for each distinct dish.');
   await transaction(async (tx) => {
     await tx.query('SELECT user_id FROM profiles WHERE user_id=$1 FOR SHARE', [userId]);
     const locked = await tx.query('SELECT * FROM carts WHERE user_id=$1 FOR UPDATE', [userId]);
@@ -233,30 +245,40 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
     let restaurant = cart.restaurant_id;
     if (action !== 'remove') {
       const p = await profile(userId, tx);
+      // Lock and price all selected catalogue rows before writing any of them.
       const { rows } = await tx.query(
-        'SELECT d.*,r.is_open,r.city FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE d.id=$1',
-        [dishId],
+        'SELECT d.*,r.is_open,r.city FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE d.id=ANY($1::text[]) ORDER BY d.id FOR SHARE OF d,r',
+        [ids],
       );
-      const d = rows[0];
-      if (!d || !d.is_open || d.city !== p.city)
-        throw new CommerceError('unavailable', 'Dish unavailable for your delivery city.');
-      if (restaurant && restaurant !== d.restaurant_id)
-        throw new CommerceError('single_restaurant', 'Remove existing items before switching restaurants.');
-      restaurant = d.restaurant_id;
-      const lines = (await getCart(userId, tx)).lines;
-      const existing = lines.find((l: any) => l.dish_id === dishId);
-      const next = quantity + (action === 'set' ? 0 : Number(existing?.quantity ?? 0));
-      if (next > 20) throw new CommerceError('invalid_quantity', 'Quantity must not exceed 20.');
-      const other = lines.filter((l: any) => l.dish_id !== dishId);
-      if (
-        !eligible(d, p, merged) ||
-        other.some((l: any) => !l.is_open || l.city !== p.city || !eligible(l, p, merged))
-      )
+      const lines = current.lines.filter((l: any) => action !== 'swap' || l.dish_id !== replace_dish_id);
+      const retained = lines.filter((l: any) => !ids.includes(l.dish_id));
+      if (retained.some((l: any) => !l.is_open || l.city !== p.city || !eligible(l, p, merged)))
         throw new CommerceError(
           'restriction',
           'An item conflicts with your diet, allergens or delivery city.',
         );
-      const total = other.reduce((sum: number, l: any) => sum + l.line_total, next * d.price);
+      let total = retained.reduce((sum: number, l: any) => sum + l.line_total, 0);
+      const counts = requested.map((item) => {
+        const d = rows.find((d) => d.id === item.dish_id);
+        if (!d || !d.is_open || d.city !== p.city)
+          throw new CommerceError('unavailable', 'Dish unavailable for your delivery city.');
+        if (restaurant && restaurant !== d.restaurant_id)
+          throw new CommerceError(
+            'single_restaurant',
+            'Only one restaurant is allowed per cart. No items were added.',
+          );
+        restaurant = d.restaurant_id;
+        if (!eligible(d, p, merged))
+          throw new CommerceError(
+            'restriction',
+            'An item conflicts with your diet, allergens or delivery city.',
+          );
+        const existing = lines.find((l: any) => l.dish_id === item.dish_id);
+        const next = (item.quantity ?? 1) + (action === 'set' ? 0 : Number(existing?.quantity ?? 0));
+        if (next > 20) throw new CommerceError('invalid_quantity', 'Quantity must not exceed 20.');
+        total += next * d.price;
+        return next;
+      });
       const limit = Math.min(p.budget, merged.max_total ?? Infinity);
       if (total > limit)
         throw new CommerceError(
@@ -264,9 +286,10 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
           `Cart would total ₹${total}, above your ₹${limit} limit. ${current.lines.length ? 'Your cart is unchanged. Choose “Review order” to see it again or reduce the quantity.' : 'Your cart is still empty. Try a cheaper dish or a smaller quantity.'}`,
         );
       await tx.query(
-        `INSERT INTO cart_items(cart_id,dish_id,quantity) VALUES($1,$2,$3)
+        `INSERT INTO cart_items(cart_id,dish_id,quantity)
+        SELECT $1, item.id, item.qty FROM unnest($2::text[], $3::smallint[]) AS item(id,qty)
         ON CONFLICT(cart_id,dish_id) DO UPDATE SET quantity=EXCLUDED.quantity`,
-        [cart.id, dishId, next],
+        [cart.id, ids, counts],
       );
     } else if (current.lines.length === 1) restaurant = null;
     await tx.query(

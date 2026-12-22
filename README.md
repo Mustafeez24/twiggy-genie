@@ -8,7 +8,7 @@ Twiggy Genie helps people find food within their diet, budget and delivery prefe
 
 Use the same public origin for the app, `POST /api/eval/token` and `/mcp`. No hosted URL has been verified yet. The [Render Blueprint](render.yaml) uses one Free web service and an existing seeded PostgreSQL database. Its start command disables Gemini, Sarvam voice and fallback. Typed Hinglish, constraint search, contextual cart changes and time-based suggestions remain available. Free hosting can sleep between requests.
 
-On 23 December 2026 IST the local production build passed typecheck, 121 Vitest tests, 13 Chromium tests and restart/replay verification on a disposable PostgreSQL instance. One optional private SQLite import check was skipped. The 50 guard tests include 15 scenarios derived from the brief. The organizer's hidden tests are unknown.
+On 23 December 2026 IST the local production build passed typecheck, 126 Vitest tests, 14 Chromium tests and restart/replay verification on a disposable PostgreSQL instance. One optional private SQLite import check was skipped. The 55 guard tests include 15 scenarios derived from the brief. The organizer's hidden tests are unknown.
 
 | Independent checks | Local result | Hosted result |
 | --- | --- | --- |
@@ -47,6 +47,12 @@ The web app requests `application/x-ndjson` from `POST /api/chat` to receive liv
 Simple requests like “Need briyani”, common dish searches and the three search buttons directly call authenticated MCP search. The selected profile and any stricter cart limits still apply. “Third one”, “3rd”, and “option 3” select only a currently offered item and start a review. The model can request filtered search or clarification for more complex wording. The server decides whether to edit, preview, approve or track, and builds factual replies from results. It sends up to three recent user requests with the current request to Gemini. Use simulated data only. Chat history persists in the database. Model calls have a 40-second timeout and no automatic retry. If the provider fails, a simple browse request such as “Show me masala dosa” can use a labelled, read-only MCP catalogue search. The server logs an error category, HTTP status when available and elapsed milliseconds. Never paste private credentials into chat. The controller limits a turn to eight tool steps and a 55-second deadline. It connects to the app's own listening port over loopback, so use a long-running Node host with loopback networking.
 
 `add_to_cart` keeps its original arguments and supports optional `action` values `add`, `set`, `remove` and `swap`. Pass the existing dish as `replace_dish_id` for swaps and the new dish as `dish_id`. Use `expected_version` for conflict detection. Additional `constraints` on search, edits and preview can narrow diet, allergens and total budget. Natural language recognition is limited. Free-form edits outside supported phrases can require clarification.
+
+### Select several suggestions
+
+After **Ideas for now** or a dish search, try **add all three**, **add 1 and 3**, or **teeno add karo**. The combined button shows the price of the displayed servings when they share a restaurant and fit the saved budget. A selection applies to the latest list. The agent asks for a narrower choice if the items span restaurants. A changed cart requires a new search.
+
+External clients can use the existing MCP tool `add_to_cart` with `dish_id`, optional `quantity` and up to two distinct `additional_items` with the same fields. Each item is checked against the catalogue, saved profile and current cart. The whole selection is written in one transaction or nothing changes. The tool returns the cart. Preview and explicit confirmation are still required.
 
 ## Live simulated orders
 
@@ -153,6 +159,8 @@ Variables: `PORT`, `DATABASE_URL`, optional `DATABASE_URL_DIRECT` for a direct N
 The supplied `is_open` field is treated as the availability snapshot. ETA is prep time plus `ceil(Haversine km * 60 / 25)`, with mean city restaurant coordinates as the evaluator fallback and max preparation time for one restaurant. Fees are zero in this prototype. Allergen decisions are catalogue-label checks, not guarantees against real-world cross-contact. Restaurant descriptions are excluded from agent context. External MCP clients remain responsible for the human step represented by their protocol call.
 
 ## AI usage log
+
+Codex helped reproduce the three-option request, implement atomic cart additions and a combined price button, and test it with PostgreSQL, MCP and Chromium. It also diagnosed the five-second timeouts in the first GitHub Actions run and changed the integration test server lifecycle.
 
 Codex helped implement HTTP validation, multi-allergen parsing, tighter cart limits, receipt recovery and the release scripts. It tested the compiled app against an isolated PostgreSQL database and Chromium, reviewed the provided scenarios, and prepared the hosting configuration and walkthrough. Public deployment and live model evaluation still require separate evidence.
 

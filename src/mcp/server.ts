@@ -30,7 +30,7 @@ const specs: Record<keyof typeof outputs, { description: string; inputSchema: un
   },
   add_to_cart: {
     description:
-      'Add by ID or edit with action set, remove or swap. For swap, dish_id is the new dish and replace_dish_id the existing line. Quantity is the replacement count. Pass expected_version to detect conflicting edits.',
+      'Add by ID or edit with action set, remove or swap. For add only, optional additional_items adds up to two more distinct dishes from this restaurant in the same transaction. If any item fails, nothing changes. For swap, dish_id is the new dish and replace_dish_id the existing line. Quantity is the replacement count. Pass expected_version to detect conflicting edits.',
     inputSchema: edit,
   },
   view_cart: { description: 'View only this user’s live cart.', inputSchema: {} },
