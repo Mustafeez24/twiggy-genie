@@ -1,7 +1,9 @@
 import pg from 'pg';
 
 const {Pool}=pg;
-const configuredUrl=process.env.DB_CONNECTION_ROLE==='migration'?(process.env.DATABASE_URL_DIRECT??process.env.DATABASE_URL):process.env.DATABASE_URL;
+const configuredUrl = process.env.DB_CONNECTION_ROLE === 'migration'
+  ? process.env.DATABASE_URL_DIRECT?.trim() || process.env.DATABASE_URL
+  : process.env.DATABASE_URL;
 if(!configuredUrl) throw new Error('DATABASE_URL is required for PostgreSQL runtime. Copy the Neon URL into the private .env file.');
 const connectionUrl=new URL(configuredUrl);if(['require','prefer','verify-ca'].includes(connectionUrl.searchParams.get('sslmode')??''))connectionUrl.searchParams.set('sslmode','verify-full');
 export const pool=new Pool({connectionString:connectionUrl.toString(),max:Number(process.env.PG_POOL_MAX??10),idleTimeoutMillis:30000,connectionTimeoutMillis:10000,ssl:process.env.PG_SSL==='disable'?false:{rejectUnauthorized:true}});

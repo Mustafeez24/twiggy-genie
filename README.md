@@ -4,23 +4,35 @@ Twiggy Genie is a local prototype for the India AI Open 2026 ordering challenge.
 
 ## Current status
 
-Implemented against Neon PostgreSQL: evaluator token issuance, password-hashed signup/login/logout, editable profile/address, catalogue filtering, menu eligibility, cart budget checks, single-use preview, staged high-value confirmation protocol, owner-scoped order lookup/cancellation, and eight official MCP SDK tools at `/mcp`. The SQLite catalogue, profiles, carts, orders and confirmations were imported read-only and the source file remains untouched. Six database integration tests pass.
+Implemented against Neon PostgreSQL: evaluator token issuance, password-hashed signup/login/logout, editable profile/address, catalogue filtering, menu eligibility, cart budget checks, single-use preview, staged high-value confirmation protocol, owner-scoped order lookup/cancellation, and eight official MCP SDK tools at `/mcp`. The SQLite catalogue, profiles, carts, orders and confirmations were imported read-only and the source file remains untouched. The optional original import check is separate from the fresh database tests.
 
 Still incomplete: the React page does not yet expose the complete preview and confirmation flow reliably; order progression, SSE and the persistent consent controller are unfinished. Gemini chat needs `GOOGLE_API_KEY`; no real model evaluation or public deployment was run. The local MCP client test passed against the local Neon-backed endpoint, not a public deployment.
 
 ## Local setup (PowerShell)
 
+Use Node 24 and a dedicated development PostgreSQL database. Tests create simulated users, carts and orders. Download the [organizer ZIP](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip) to your Downloads folder if you do not already have it.
+
 ```powershell
-Copy-Item .env.example .env
-# Edit .env privately: set a long JWT_SECRET; GOOGLE_API_KEY is optional for chat.
-npm.cmd install
+New-Item -ItemType Directory -Path local-input -Force | Out-Null
+$zip = '1797832421911-twiggy_genie_v1.zip'
+if (!(Test-Path "local-input/$zip")) { Copy-Item "$HOME/Downloads/$zip" local-input/ }
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+# Set DATABASE_URL and a unique random JWT_SECRET privately in .env before continuing.
+# GOOGLE_API_KEY is only needed for Gemini chat.
+npm.cmd ci
 npm.cmd run migrate
 npm.cmd run seed
-npm.cmd run migrate:sqlite
-npm.cmd run dev
+npm.cmd test
+npm.cmd run build
+$env:NODE_ENV = 'production'
+npm.cmd start
 ```
 
-Set `DATABASE_URL` to the Neon pooled URL for runtime. Migration DDL also succeeded through the configured endpoint, so a separate direct URL was not required here. `npm.cmd run migrate` creates the PostgreSQL schema and indexes without dropping data. `npm.cmd run seed` verifies SHA-256 `c05d33d4d9099778d618b759b38c6c995690047e83b50cb12ba56ad35ce5c68f` and idempotently inserts the official dataset. `npm.cmd run migrate:sqlite` reads the old SQLite database read-only and imports user/profile/preferences/address, cart, order, order items, confirmations and status history; it does not delete or modify the source file. It can be rerun safely. The archive remains ignored by Git and must be supplied to a fresh clone at `local-input/1797832421911-twiggy_genie_v1.zip`.
+Open http://localhost:3000 for the built UI and API. Run MCP checks in a separate terminal. The development command `npm.cmd run dev` starts just the API.
+
+The pooled Neon URL goes in `DATABASE_URL`. Leave `DATABASE_URL_DIRECT` blank unless migrations need a separate direct connection. The seed verifies the ZIP checksum and reads JSON in memory. Repeating the seed preserves existing records.
+
+Only use `npm.cmd run migrate:sqlite` when importing your own legacy SQLite data. The optional test enabled by `CHECK_ORIGINAL_SQLITE_IMPORT=1` checks row count thresholds from the original development database. A fresh setup does not require private records.
 
 Commands: `npm.cmd run dev`, `npm.cmd run build`, `npm.cmd start`, `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run migrate`, `npm.cmd run migrate:sqlite`, `npm.cmd run seed`, `npm.cmd run db:status`, `npm.cmd run mcp:test`, `npm.cmd run persistence:test`, `npm.cmd run eval`, `npm.cmd run browser:test` (`eval` and browser checks remain incomplete harnesses).
 
@@ -44,4 +56,4 @@ The supplied `is_open` field is treated as the availability snapshot. ETA is pre
 
 ## AI usage log
 
-Gemini is configured as the planned server-side conversational model through `GOOGLE_API_KEY` and `GEMINI_MODEL`. Tool schemas are discovered from Twiggy's MCP endpoint. Provider calls were not run in this workspace because no key was configured. No evaluation score is claimed. The current evaluation harness records samples as not passed rather than inventing success.
+Gemini is configured as the planned server-side conversational model through `GOOGLE_API_KEY` and `GEMINI_MODEL`. Tool schemas are discovered from Twiggy's MCP endpoint. Provider calls were not run in this workspace because no key was configured. No evaluation score is claimed. The evaluation harness calls chat for one sample by default and reports pass as null until scoring is implemented. Requests can consume provider quota. Set EVAL_LIMIT explicitly to change the sample count.
