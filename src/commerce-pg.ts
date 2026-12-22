@@ -16,7 +16,7 @@ export type Profile = {
   lng: number | null;
   version: number;
 };
-import { edit, tighten, normalizeAllergens, type Limits } from './rules.js';
+import { edit, tighten, normalizeAllergens, supportedAllergens, type Limits } from './rules.js';
 export { normalizeAllergens } from './rules.js';
 export async function profile(id: string, client: any = pool): Promise<Profile> {
   const r = await client.query(
@@ -77,6 +77,11 @@ async function getCart(userId: string, client: any = pool) {
 }
 function eligible(d: any, p: Profile, extra: any = {}) {
   const restrictions = normalizeAllergens([...(p.allergens ?? []), ...(extra.allergens ?? [])]);
+  if (!supportedAllergens(restrictions))
+    throw new CommerceError(
+      'unknown_allergen',
+      'I can only check the listed allergens. Which label should I use?',
+    );
   if (restrictions.some((a) => d.allergens.includes(a))) return false;
   if (extra.veg && d.veg_type !== 'veg') return false;
   if (extra.jain && !(d.jain_friendly && d.veg_type === 'veg')) return false;
@@ -117,10 +122,7 @@ export async function search(userId: string, f: any = {}) {
   const p = await profile(userId),
     city = f.city ?? p.city;
   if (city !== p.city)
-    throw new CommerceError(
-      'city_mismatch',
-      'Change the saved delivery city before searching another city.',
-    );
+    throw new CommerceError('city_mismatch', 'Change the saved delivery city before searching another city.');
   const r = await query(
     `SELECT d.*,r.name restaurant_name,r.city,r.cuisine,r.lat restaurant_lat,r.lng restaurant_lng,r.is_open FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE r.city=$1 AND r.is_open=true`,
     [city],
@@ -167,12 +169,17 @@ export async function menu(userId: string, restaurantId: string) {
     },
     dishes: rows.rows.map((d) => ({
       ...safeDish({ ...d, restaurant_name: restaurant.name, is_open: restaurant.is_open }, p),
-      eligible: restaurant.is_open && restaurant.city === p.city && eligible(d, p),
+      available: restaurant.is_open && restaurant.city === p.city,
+      eligible: restaurant.is_open && restaurant.city === p.city && d.price <= p.budget && eligible(d, p),
       reason: !restaurant.is_open
         ? 'Restaurant is currently marked closed.'
-        : eligible(d, p)
-          ? 'Meets saved diet and allergen labels.'
-          : 'Does not meet saved diet or allergen labels.',
+        : restaurant.city !== p.city
+          ? 'Outside your delivery city.'
+          : d.price > p.budget
+            ? 'Above your saved budget.'
+            : eligible(d, p)
+              ? 'Meets saved diet and allergen labels.'
+              : 'Does not meet saved diet or allergen labels.',
     })),
   };
 }
@@ -205,6 +212,7 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
   if (!parsed.success) throw new CommerceError('invalid_edit', 'Check dish, quantity and cart options.');
   const { action = 'add', replace_dish_id, expected_version, constraints } = parsed.data;
   await transaction(async (tx) => {
+    await tx.query('SELECT user_id FROM profiles WHERE user_id=$1 FOR SHARE', [userId]);
     const locked = await tx.query('SELECT * FROM carts WHERE user_id=$1 FOR UPDATE', [userId]);
     const cart = locked.rows[0];
     if (!cart || (expected_version != null && cart.version !== expected_version))
@@ -305,6 +313,12 @@ export async function preview(userId: string, extra: Limits = {}) {
           'Cart no longer matches your profile or preferences. Please edit it.',
         );
     }
+    // Keep a tightened preview limit through later edits and new previews.
+    const updated = await tx.query(
+      'UPDATE carts SET constraints=$1,version=version+1,updated_at=now() WHERE id=$2 AND constraints IS DISTINCT FROM $1::jsonb RETURNING version',
+      [limits, c.id],
+    );
+    if (updated.rowCount) v.version = c.version = updated.rows[0].version;
     const id = randomUUID();
     const stage = v.total > 2000 ? 1 : 0;
     const snapshot = {
@@ -335,10 +349,7 @@ export async function place(userId: string, id: string, secondApproval = false) 
     // must see the previous one before it supersedes it.
     const c = (await tx.query('SELECT * FROM carts WHERE user_id=$1 FOR UPDATE', [userId])).rows[0];
     const pr = (
-      await tx.query('SELECT * FROM order_confirmations WHERE id=$1 AND user_id=$2 FOR UPDATE', [
-        id,
-        userId,
-      ])
+      await tx.query('SELECT * FROM order_confirmations WHERE id=$1 AND user_id=$2 FOR UPDATE', [id, userId])
     ).rows[0];
     if (!pr || pr.used)
       throw new CommerceError('invalid_confirmation', 'Preview is invalid, expired, or already used.');
@@ -394,6 +405,8 @@ export async function place(userId: string, id: string, secondApproval = false) 
     );
     if (!consumed.rowCount)
       throw new CommerceError('invalid_confirmation', 'Preview is invalid, expired, or already used.');
+    if (Number(pr.stage) === 0 && secondApproval)
+      throw new CommerceError('second_stage_unavailable', 'There is no second stage for this order.');
     if (Number(pr.stage) === 1) {
       if (secondApproval)
         throw new CommerceError(
@@ -430,10 +443,9 @@ export async function place(userId: string, id: string, secondApproval = false) 
     }
     await tx.query("INSERT INTO order_status_history(order_id,status) VALUES($1,'PLACED')", [orderId]);
     await tx.query('DELETE FROM cart_items WHERE cart_id=$1', [c.id]);
-    await tx.query(
-      'UPDATE carts SET restaurant_id=NULL,constraints=DEFAULT,version=version+1 WHERE id=$1',
-      [c.id],
-    );
+    await tx.query('UPDATE carts SET restaurant_id=NULL,constraints=DEFAULT,version=version+1 WHERE id=$1', [
+      c.id,
+    ]);
     return { order_id: orderId, status: 'PLACED' };
   });
   if (result.order_id && process.env.NODE_ENV !== 'test') scheduleOrder(userId, result.order_id);

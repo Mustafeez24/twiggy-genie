@@ -1,0 +1,59 @@
+name: Twiggy checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      PG_SSL: disable
+      PUBLIC_BASE_URL: http://127.0.0.1:3000
+      SARVAM_VOICE_ENABLED: "false"
+      SARVAM_FALLBACK_ENABLED: "false"
+      SARVAM_MAX_REQUESTS: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.1"
+          cache: npm
+      - run: npm ci --include=dev
+      - run: npm run typecheck && npm run build
+      - name: Prepare disposable database and checksum-verified catalogue
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 40)" >> "$GITHUB_ENV"
+          mkdir -p local-input
+          zip=1797832421911-twiggy_genie_v1.zip
+          curl --fail --silent --show-error --location --retry 2 --max-time 60 "https://d2ufls9ug2ki79.cloudfront.net/uploaded/$zip" --output "local-input/$zip"
+          npm run migrate
+          npm run seed
+      - run: npm test
+      - run: npm run persistence:test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run browser:test
+      - name: Production HTTP, MCP, browser and sample flows
+        run: |
+          node scripts/start-offline.mjs &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-delay 1 "$PUBLIC_BASE_URL/api/ready"
+          npm run release:check
+          npm run release:browser
+          npm run eval -- --smoke

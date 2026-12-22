@@ -714,3 +714,82 @@ describe('Multi-serving catalogue requests', { timeout: 120000 }, () => {
     expect(await a.orders()).toEqual([]);
   });
 });
+
+describe('Release regressions', { timeout: 120000 }, () => {
+  it('keeps a complete English exclusion list through a choice', async () => {
+    const a = await customer({ allergens: [] });
+    const r = await a.chat('Find a vegetarian dinner without peanuts, milk and eggs under 500');
+    expect(r.choices?.length).toBeGreaterThan(0);
+    const cart = (await a.chat('first')).cart;
+    expect(cart.constraints.allergens.sort()).toEqual(['dairy', 'egg', 'peanut']);
+    expect(explicitLimits('avoid tree-nuts and ground nuts').allergens?.sort()).toEqual([
+      'peanut',
+      'tree_nut',
+    ]);
+  });
+  it('stops on a partially unknown allergy instead of guessing', async () => {
+    const a = await customer();
+    const result = await a.chat('Show spicy food, I am allergic to peanuts and sesame');
+    expect(result.error).toBe('clarify');
+    expect(result.events.map((e: any) => e.tool)).toEqual(['view_cart']);
+    expect(result.reply.match(/\?/g)).toHaveLength(1);
+    expect(result.cart.lines).toHaveLength(0);
+  });
+  it('persists tighter review constraints between MCP and REST and blocks unsolicited second approvals', async () => {
+    const a = await customer({ budget: 1000 });
+    await a.add('D0001');
+    await a.api('/api/order/preview', { constraints: { max_total: 400 } });
+    await a.unchanged('add_to_cart', { dish_id: 'D0001' }, 'over_budget');
+    const review = await a.preview();
+    expect(review.constraints.max_total).toBe(400);
+    await a.unchanged(
+      'place_order',
+      { confirmation_id: review.confirmation_id, second_approval: true },
+      'second_stage_unavailable',
+    );
+  });
+  it('rejects malformed input and an untrusted MCP browser origin without echoing data', async () => {
+    const a = await customer();
+    for (const [path, body] of [
+      ['/api/cart/items', '{"dish_id":"D0001","quantity":null}'],
+      ['/api/cart/items', '{"sensitive":'],
+      ['/api/order/preview', '{"total":0}'],
+    ] as const) {
+      const res = await fetch(url + path, { method: 'POST', headers: a.headers, body });
+      expect(res.status).toBe(400);
+      expect(await res.text()).not.toContain('sensitive');
+    }
+    const bad = await fetch(url + '/mcp', {
+      method: 'POST',
+      headers: { ...a.headers, Origin: 'https://untrusted.invalid' },
+      body: '{}',
+    });
+    expect(bad.status).toBe(403);
+    expect((await a.cart()).lines).toHaveLength(0);
+  });
+  it('marks out-of-city and over-budget menu items ineligible', async () => {
+    const a = await customer({ budget: 100 });
+    const local = await a.ok('get_menu', { restaurant_id: 'R001' });
+    expect(local.dishes.find((d: any) => d.id === 'D0001').eligible).toBe(false);
+    const far = await a.ok('get_menu', { restaurant_id: 'R004' });
+    expect(far.restaurant.city).not.toBe('Bengaluru');
+    expect(far.dishes.every((d: any) => !d.eligible && !d.available)).toBe(true);
+  });
+  it('reconciles the receipt list even if no timer or tracker is running', async () => {
+    const a = await customer();
+    const id = await a.buy();
+    await store.query("UPDATE orders SET created_at=now()-interval '4 minutes' WHERE id=$1", [id]);
+    expect((await a.orders())[0].status).toBe('DELIVERED');
+  });
+});
+
+it('blocks unsupported profile and tool allergen labels rather than implying a match', async () => {
+  const a = await customer({ allergens: ['sesame'] });
+  await a.unchanged('add_to_cart', { dish_id: 'D0001' }, 'unknown_allergen');
+  const b = await customer();
+  await b.unchanged(
+    'add_to_cart',
+    { dish_id: 'D0001', constraints: { allergens: ['peanuts', 'sesame'] } },
+    'unknown_allergen',
+  );
+}, 60000);

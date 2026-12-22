@@ -6,14 +6,22 @@
 | M2 Commerce | `src/commerce-pg.ts`, `scripts/seed.ts` | Seed and ordering scenarios passed | Neon seed verified | Verify hosted filters and ETA |
 | M3 MCP | `src/mcp/server.ts`, `src/mcp/outputs.ts` | SDK discovered all eight tools over HTTP | Local app only | Check hosted endpoint with a real client |
 | M4 Agent | `src/agent/order.ts`, `src/agent/planner.ts` | Chat and consent tests passed | One Gemini search reported by developer | Verify multi-turn live quality |
-| M5 Guardrails | `src/commerce-pg.ts` | 21 ordering checks passed | Local app only | Hidden cases unknown |
+| M5 Guardrails | `src/commerce-pg.ts` | 50 guard checks passed | Local app only | Hidden cases unknown |
 | M6 Evaluation | `scripts/eval.ts`, `scripts/evaluation/` | 20/25 with models disabled, 3 failed, 2 for review | Pending | Verify quota and measure at least 25 cases |
 | G1 trace | `src/agent/chat.ts`, `src/web/main.tsx` | Local streamed tool events and answer lines | Pending | Check host buffering |
 | G2 suggestions | `src/agent/suggestions.ts` | Owner isolation and eligibility checks passed | Pending | Try after simulated delivery |
 | G3 SSE | `src/order-stream.ts`, `src/web/OrderTracker.tsx` | Lifecycle and restart passed | Local delivery reported | Check hosted reconnection |
 | Hinglish | `src/agent/hinglish.ts` | Controller and Chromium checks passed | Pending | Try free-form variations |
 | Meal suggestions | `src/agent/suggestions.ts` | Five time windows and results checked | Pending | Check hosted UI |
-| Voice and backup | `src/sarvam/`, `src/web/Voice.tsx` | Simulated providers and browser audio passed | Pending | Confirm credits before live use |
+| Voice and backup | `src/sarvam/`, `src/web/Voice.tsx` | Simulated providers and browser audio passed | Disabled | Keep off until requested |
+
+## Release rehearsal · 23 Dec 2026 IST
+
+An isolated PostgreSQL run passed typecheck, production build, 121 Vitest tests, 13 browser tests and the restart/replay check. The legacy SQLite import assertion was skipped. The external HTTP release harness passed all seven groups and the four deployment-browser scenarios were rerun locally. The 25-case provider-disabled selection is recorded in README. No live provider calls, GitHub Actions run, third-party GUI connection or hosted deployment were verified in this rehearsal.
+
+The patch adds HTTP validation, persistent preview restrictions, complete ingredient lists, receipt recovery, external checks, CI, a Render Blueprint and walkthrough notes. Next, deploy the reviewed commit and run the public checks in [RELEASE.md](RELEASE.md). Check quota separately before enabling Gemini. Keep speech disabled.
+
+Suggested commit `feat: harden checkout and add release verification and free hosting setup`.
 
 ## Actual checks (2026-12-22)
 

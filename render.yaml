@@ -1,0 +1,33 @@
+# One Node process serves the UI, REST, agent and Streamable HTTP.
+# Use a dedicated, already seeded PostgreSQL database. No migrations on boot.
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: node
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start:offline
+    healthCheckPath: /api/ready
+    envVars:
+      - key: NODE_VERSION
+        value: "24.14.1"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PG_POOL_MAX
+        value: "6"
+      - key: PG_SSL
+        value: verify-full
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: SARVAM_VOICE_ENABLED
+        value: "false"
+      - key: SARVAM_FALLBACK_ENABLED
+        value: "false"
+      - key: SARVAM_MAX_REQUESTS
+        value: "0"

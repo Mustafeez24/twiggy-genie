@@ -13,7 +13,15 @@ import { cities } from './preferences.js';
 import { chat, history, resetChat, invalidateReview } from './agent/chat.js';
 import { transcript } from './agent/archive.js';
 import { streamOrder } from './order-stream.js';
+import { bursts, httpPolicy, mcpOrigin, publicOrigin } from './http-policy.js';
+import { constraints, edit } from './rules.js';
 const app = express();
+app.disable('x-powered-by');
+if (process.env.TRUST_PROXY_HOPS === '1') app.set('trust proxy', 1);
+app.use(httpPolicy);
+app.post(['/api/auth/signup', '/api/auth/login'], bursts(30));
+app.post(['/api/eval/token', '/api/demo/start'], bursts(240));
+app.post('/api/chat', bursts(300));
 app.use(express.json({ limit: '64kb' }));
 const configuredSecret = process.env.JWT_SECRET?.trim();
 if (
@@ -33,7 +41,7 @@ async function auth(req: any, res: any, next: any) {
   try {
     const raw = /^Bearer +([^\s]+)$/i.exec(req.headers.authorization ?? '')?.[1];
     if (!raw) throw new Error();
-    const claims = jwt.verify(raw, secret) as any;
+    const claims = jwt.verify(raw, secret, { algorithms: ['HS256'] }) as any;
     const s = await query('SELECT user_id FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>now()', [
       claims.jti,
       claims.sub,
@@ -51,7 +59,11 @@ function route(fn: (req: any) => Promise<any>) {
     try {
       res.json(await fn(req));
     } catch (e: any) {
-      res.status(e.status ?? 400).json({ error: e.code ?? 'request_failed', message: e.message });
+      if (e instanceof commerce.CommerceError)
+        return res.status(e.status).json({ error: e.code, message: e.message });
+      if (e instanceof z.ZodError)
+        return res.status(400).json({ error: 'invalid_input', message: 'Check the request fields.' });
+      res.status(500).json({ error: 'request_failed', message: 'The request could not be completed.' });
     }
   };
 }
@@ -77,13 +89,14 @@ app.get('/api/ready', async (_req, res) => {
   }
 });
 // Only the browser demo gets a one-day return cookie. Evaluator tokens stay independent.
+const allergyList = z.array(z.string().trim().min(1).max(40)).max(30);
 const daySeconds = 24 * 60 * 60;
 const demoCookie = 'twiggy_demo_v1';
 const cookieOptions = {
   path: '/api/demo',
   httpOnly: true,
   sameSite: 'strict' as const,
-  secure: process.env.PUBLIC_BASE_URL?.startsWith('https://') === true,
+  secure: publicOrigin?.startsWith('https://') === true,
 };
 app.post(
   '/api/demo/resume',
@@ -112,8 +125,8 @@ app.post(['/api/eval/token', '/api/demo/start'], async (req, res) => {
   const shape = z
     .object({
       diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']),
-      allergens: z.array(z.string()).optional(),
-      city: z.string(),
+      allergens: allergyList.optional(),
+      city: z.enum(cities),
       budget: z.number().int().positive().optional(),
     })
     .strict();
@@ -125,7 +138,7 @@ app.post(['/api/eval/token', '/api/demo/start'], async (req, res) => {
     if (demo) res.cookie(demoCookie, token, { ...cookieOptions, maxAge: daySeconds * 1000 });
     res.set('Cache-Control', 'no-store').status(200).json({ token });
   } catch (e: any) {
-    res.status(400).json({ error: 'invalid_profile', message: e.message });
+    res.status(400).json({ error: 'invalid_profile' });
   }
 });
 app.post('/api/auth/signup', async (req, res) => {
@@ -139,7 +152,7 @@ app.post('/api/auth/signup', async (req, res) => {
           .refine((s) => !bcrypt.truncates(s)),
         city: z.enum(cities),
         diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']),
-        allergens: z.array(z.string()).default([]),
+        allergens: allergyList.default([]),
         budget: z.number().int().positive().default(500),
         address: z.string().trim().min(1).max(180),
       })
@@ -159,7 +172,10 @@ app.post('/api/auth/signup', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
   try {
     const body = z
-        .object({ email: z.string().trim().email().max(254), password: z.string() })
+        .object({
+          email: z.string().trim().email().max(254),
+          password: z.string().refine((s) => !bcrypt.truncates(s)),
+        })
         .parse(req.body),
       r = await query('SELECT id,password_hash FROM users WHERE email=$1', [body.email]),
       u = r.rows[0];
@@ -188,7 +204,7 @@ app.patch(
       .object({
         city: z.string().optional(),
         diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).optional(),
-        allergens: z.array(z.string()).optional(),
+        allergens: allergyList.optional(),
         budget: z.number().int().positive().optional(),
         address: z.string().trim().min(1).max(180).optional(),
         lat: z.number().min(-90).max(90).optional(),
@@ -224,20 +240,30 @@ app.patch(
     return commerce.profile(req.userId);
   }),
 );
+const numberFilter = z
+  .string()
+  .regex(/^\d+(?:\.\d+)?$/)
+  .transform(Number)
+  .pipe(z.number().nonnegative());
+const searchFilters = z.strictObject({
+  city: z.string().optional(),
+  query: z.string().max(160).optional(),
+  cuisine: z.string().optional(),
+  restaurant_id: z.string().optional(),
+  max_price: numberFilter.optional(),
+  min_rating: numberFilter.optional(),
+  min_spice: numberFilter.optional(),
+  max_spice: numberFilter.optional(),
+  max_eta: numberFilter.optional(),
+  veg: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
+});
 app.get(
   '/api/restaurants',
   auth,
-  route((req) =>
-    commerce.search(req.userId, {
-      ...req.query,
-      max_price: req.query.max_price ? Number(req.query.max_price) : undefined,
-      min_rating: req.query.min_rating ? Number(req.query.min_rating) : undefined,
-      min_spice: req.query.min_spice ? Number(req.query.min_spice) : undefined,
-      max_spice: req.query.max_spice ? Number(req.query.max_spice) : undefined,
-      max_eta: req.query.max_eta ? Number(req.query.max_eta) : undefined,
-      veg: req.query.veg === undefined ? undefined : req.query.veg === 'true',
-    }),
-  ),
+  route((req) => commerce.search(req.userId, searchFilters.parse(req.query))),
 );
 app.get(
   '/api/restaurants/:id/menu',
@@ -252,25 +278,27 @@ app.get(
 app.post(
   '/api/cart/items',
   auth,
-  route((req) => commerce.add(req.userId, req.body.dish_id, req.body.quantity ?? 1, req.body)),
+  route((req) => {
+    const body = edit.parse(req.body);
+    return commerce.add(req.userId, body.dish_id, body.quantity, body);
+  }),
 );
 app.post(
   '/api/order/preview',
   auth,
-  route((req) => commerce.preview(req.userId)),
+  route((req) => {
+    const body = z.strictObject({ constraints: constraints.optional() }).parse(req.body ?? {});
+    return commerce.preview(req.userId, body.constraints);
+  }),
 );
 app.post(
-  '/api/order/place',
-  auth,
-  route((req) => commerce.place(req.userId, req.body.confirmation_id, req.body.second_approval === true)),
-);
-app.post(
-  '/api/order/confirm',
+  ['/api/order/place', '/api/order/confirm'],
   auth,
   route((req) => {
-    if (typeof req.body.confirmation_id !== 'string')
-      throw new commerce.CommerceError('confirmation_required', 'Confirm a current preview first.');
-    return commerce.place(req.userId, req.body.confirmation_id, req.body.second_approval === true);
+    const body = z
+      .strictObject({ confirmation_id: z.string().min(1), second_approval: z.boolean().optional() })
+      .parse(req.body);
+    return commerce.place(req.userId, body.confirmation_id, body.second_approval === true);
   }),
 );
 // Owner-only receipts let clients reconcile an uncertain placement independently of chat.
@@ -278,6 +306,14 @@ app.get(
   '/api/orders',
   auth,
   route(async (req) => {
+    // The newest receipts must catch up even when no SSE connection survived a restart.
+    const recent = await query(
+      'SELECT id,status FROM orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 20',
+      [req.userId],
+    );
+    for (const row of recent.rows) {
+      if (!['DELIVERED', 'CANCELLED'].includes(row.status)) await commerce.track(req.userId, row.id);
+    }
     const { rows } = await query(
       `
     SELECT o.id,o.total,o.status,o.restaurant_id,
@@ -312,7 +348,7 @@ app.post(
   auth,
   route((req) => resetChat(req.userId)),
 );
-app.all('/mcp', auth, async (req: any, res) => {
+app.all('/mcp', mcpOrigin, auth, async (req: any, res) => {
   try {
     await handleMcp(req, res, req.userId);
   } catch {
@@ -328,6 +364,14 @@ if (process.env.NODE_ENV === 'production') {
       : res.sendFile(path.resolve('dist/public/index.html')),
   );
 }
-if (process.env.NODE_ENV !== 'test')
-  app.listen(port, () => console.log(`Twiggy Genie listening on ${port}`));
+const errors: express.ErrorRequestHandler = (err, _req, res, _next) => {
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  const status = err.type === 'entity.too.large' ? 413 : err.type === 'entity.parse.failed' ? 400 : 500;
+  res.status(status).json({ error: status === 500 ? 'service_error' : 'invalid_body' });
+};
+app.use(errors);
+if (process.env.NODE_ENV !== 'test') app.listen(port, () => console.log(`Twiggy Genie listening on ${port}`));
 export { app };

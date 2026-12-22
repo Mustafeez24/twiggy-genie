@@ -1,3 +1,4 @@
+import { allergens as catalogueLabels } from './preferences.js';
 import { z } from 'zod';
 
 export const constraints = z.strictObject({
@@ -12,6 +13,15 @@ export function normalizeAllergens(names: string[]) {
   const aliases: Record<string, string> = {
     peanuts: 'peanut',
     'ground nut': 'peanut',
+    'ground nuts': 'peanut',
+    'tree-nut': 'tree_nut',
+    'tree-nuts': 'tree_nut',
+    treenut: 'tree_nut',
+    treenuts: 'tree_nut',
+    cashews: 'tree_nut',
+    almonds: 'tree_nut',
+    walnut: 'tree_nut',
+    walnuts: 'tree_nut',
     groundnuts: 'peanut',
     groundnut: 'peanut',
     'tree nut': 'tree_nut',
@@ -25,12 +35,17 @@ export function normalizeAllergens(names: string[]) {
   };
   return [
     ...new Set(
-      names.map((name) => {
+      names.flatMap((name) => {
         const key = name.trim().toLowerCase();
+        if (key === 'nuts' || key === 'nut') return ['peanut', 'tree_nut'];
         return Object.hasOwn(aliases, key) ? aliases[key] : key;
       }),
     ),
   ];
+}
+
+export function supportedAllergens(names: string[]) {
+  return normalizeAllergens(names).every((label) => Object.hasOwn(catalogueLabels, label));
 }
 
 export function tighten(...limits: Limits[]): Limits {

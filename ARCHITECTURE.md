@@ -4,7 +4,9 @@
 flowchart LR
   Browser[React web client] --> API[Express API]
   MCPClient[External MCP client] --> MCP[Official Streamable HTTP SDK at /mcp]
-  Agent[Server-side Gemini agent] --> MCP
+  API --> Agent[Genie turn controller]
+  Agent -->|optional search plan| Model[Gemini]
+  Agent -->|loopback MCP client| MCP
   API --> Rules[Shared commerce service]
   MCP --> Rules
   Rules --> DB[(Neon PostgreSQL pool)]
@@ -60,3 +62,18 @@ The controller uses the same whole-message command parser at turn admission and 
 The optional backup planner requires server configuration plus the web client's opt-in header. The primary timeout becomes 18 seconds when backup is available. Temporary failures permit one Sarvam chat request with an 11-second deadline. Only one validated search or clarification call is accepted. The controller displays candidates for selection even if the user originally requested an addition. Speech uses an 18-second deadline. The shared server adapter limits attempts per process and per user in one-minute windows, disallows redirects and returns bounded error categories. Limits reset on restart and are independent across replicas.
 
 Suggestions are read-only. The time filter uses Asia/Kolkata and falls back to other eligible cuisines if needed. A query scoped to the current user ranks up to eight delivered dishes by frequency and recency. The agent checks current MCP results from at most three restaurants and respects the existing cart's restaurant. This bounded search can omit an older favourite. Neither the profile's order records nor a prior price become model instructions.
+
+
+## Deployment and decision boundaries
+
+One long-running Node service serves the production bundle and three HTTP protocols. The chat route opens a loopback SDK connection on the listener's actual port. It forwards the current bearer token to that fixed local address. Client-provided Host headers cannot change that target. Session identity is independent of the optional model. The external route requires authorization and checks browser origins. The default release uses the provider-disabled start command. It still needs PostgreSQL.
+
+1. Read the user's cart and the current conversation. Serialize admission with a short database transaction. Do not hold the transaction open during model work.
+2. Handle explicit consent, refusals, order tracking and unambiguous edits in code. Ask one question for an unknown ingredient or ambiguous item. Keep a restrictive budget or allergy across later edits. A failed change leaves the previous basket intact.
+3. Use deterministic searches for supported dishes, filters and Hinglish. With a planner enabled, validate its search arguments and merge them with the user's own restrictions. The model never receives approval capabilities. A clarification, timeout or interrupted placement must not trigger an automatic purchase.
+4. Recheck at the shared service boundary. A tighter preview updates the cart version when its stored constraints change. Lock profiles before carts and orders during the relevant operations. A failed transaction rolls back the edit.
+5. Emit tool progress and the final answer over NDJSON. Authenticated SSE is a separate stream for order progress. Read-only receipt listing also reconciles overdue transitions for the newest twenty orders.
+
+The HTTP layer adds no-store headers to sensitive responses, generic errors for invalid bodies, explicit browser-origin checks for MCP and bounded per-IP request windows on login, signup, chat and profile issuance. Rate limits are in memory and reset on restart. A scaled deployment would need shared counters. The API cannot apply constraints a third-party client never communicates. External clients must pass them through the typed constraints field and ask for consent at each step.
+
+Production startup needs a pre-seeded database. The release command never reads a dataset from ephemeral hosting storage. See [the deployment runbook](docs/RELEASE.md) for the default free host and its cold-start trade-off.

@@ -2,7 +2,7 @@ import { normalizeFood } from '../food-query.js';
 import { enabled, sarvam, SarvamError } from '../sarvam/client.js';
 import { GoogleGenAI, FunctionCallingConfigMode } from '@google/genai';
 import { z } from 'zod';
-import { tighten, type Limits } from '../rules.js';
+import { normalizeAllergens, supportedAllergens, tighten, type Limits } from '../rules.js';
 
 export class Guidance extends Error {
   constructor(
@@ -35,7 +35,41 @@ const filters = z.strictObject({
 });
 export type Search = z.infer<typeof filters>;
 
-// Enforce explicit bounds locally even if the provider omits or rounds them.
+// A list can follow "without", or an ingredient can precede "free".
+// Keep other clauses (diet, budget, action) in the searchable subject.
+const noun = String.raw`(?:tree[ -]?nuts?|ground[ -]?nuts?|[a-z]+)`;
+const prefix = String.raw`(?:(?:i am |i['’]m )?(?:allergic to|allergy to|allergies to|without|no|avoid|exclude) (?:any )?)`;
+const joiner = String.raw`(?:\s*(?:,|&|\/)\s*(?:and |or )?|\s+(?:and|or) )`;
+const nextClause = String.raw`(?!(?:i|veg|vegetarian|jain|no|without|avoid|exclude|under|below|within|in|with|spicy|please|make|show|find|add|order)\b)`;
+const exclusionClause = new RegExp(
+  '\\b(?:' +
+    prefix +
+    '(' +
+    noun +
+    '(?:' +
+    joiner +
+    nextClause +
+    noun +
+    ')*)|(' +
+    noun +
+    ')[ -](?:free|allergy))\\b',
+  'gi',
+);
+export function parseExclusions(text: string) {
+  const names: string[] = [];
+  let unknown = false;
+  const subject = text.replace(exclusionClause, (clause, list, single) => {
+    if (/^without ordering$/i.test(clause)) return clause;
+    const items: string[] = (list ?? single).split(/\s*(?:,|&|\/|\band\b|\bor\b)\s*/i).filter(Boolean);
+    for (const item of items) {
+      if (supportedAllergens([item])) names.push(item);
+      else unknown = true;
+    }
+    return ' ';
+  });
+  return { subject, allergens: normalizeAllergens(names), unknown };
+}
+
 export function explicitLimits(message: string): Limits {
   const s = message.toLowerCase().replace(/(\d),(?=\d{3})/g, '$1');
   const caps = [
@@ -43,30 +77,7 @@ export function explicitLimits(message: string): Limits {
       /\b(under|below|less than|up to|at most|within|budget(?: of)?|max(?:imum)?)\s*(?:₹|rs\.?|inr)?\s*(\d+)(?!\d|\s*(?:min|minutes|mins|hours)\b)/g,
     ),
   ].map((m) => Number(m[2]) - (/^(under|below|less than)$/.test(m[1]) ? 1 : 0));
-  const allergens: string[] = [];
-  const labels: Record<string, string> = {
-    'peanuts?|groundnuts?': 'peanut',
-    'tree[ -]?nuts?|cashews?|almonds?': 'tree_nut',
-    'milk|dairy': 'dairy',
-    'eggs?': 'egg',
-    gluten: 'gluten',
-    'soy[a]?': 'soy',
-    shellfish: 'shellfish',
-  };
-  for (const [pattern, name] of Object.entries(labels)) {
-    const words = '(?:' + pattern + ')';
-    if (
-      new RegExp(
-        '\\b(?:(?:no|without|avoid|exclude|allergic to|allergy to)\\s+(?:any\\s+)?' +
-          words +
-          '|' +
-          words +
-          '[ -]?(?:free|allergy))\\b',
-      ).test(s)
-    )
-      allergens.push(name);
-  }
-  if (/\b(?:no|without|avoid|allergic to) nuts?\b/.test(s)) allergens.push('tree_nut', 'peanut');
+  const { allergens } = parseExclusions(s);
   return tighten({
     allergens,
     veg: /\bveg(?:etarian)?\b/.test(s.replace(/non[ -]?veg(?:etarian)?/g, '')),
@@ -440,8 +451,8 @@ export function filteredBrowse(raw: string): Search | undefined {
   const constraints = explicitLimits(text);
   let eta: number | undefined;
   let invalid = false;
-  const subject = text
-    .replace(
+  const subject = parseExclusions(text)
+    .subject.replace(
       /^(?:please )?(?:order|add|bring me|get me|i want|find(?: me)?|show(?: me)?|suggest|recommend)\s+/,
       '',
     )
@@ -457,10 +468,6 @@ export function filteredBrowse(raw: string): Search | undefined {
     .replace(
       /\b(?:under|below|less than|within|up to|at most) *(?:₹|rs\.?|inr)? *\d{1,6}(?: rupees)?\b/g,
       (price) => (explicitLimits(price).max_total != null ? ' ' : price),
-    )
-    .replace(
-      /\b(?:(?:i am |i['’]m )?(?:allergic to|allergy to|without|no|avoid|exclude) (?:any )?(?:tree[ -]nuts?|[a-z]+)|(?:tree[ -]nuts?|[a-z]+)[ -]free)\b/g,
-      (clause) => (explicitLimits(clause).allergens?.length ? ' ' : clause),
     )
     .replace(/\b(?:i am |i['’]m )(?:vegetarian|veg|jain)\b/g, ' ')
     .replace(/\bsomething (spicy|mild)\b/, '$1 food')

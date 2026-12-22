@@ -104,7 +104,7 @@ export async function chat(req: any, res: Response) {
     outcome = await runTurn({
       ...context,
       favorites: () => favorites(userId),
-      noModel: req.get('X-Twiggy-No-Model') === '1',
+      noModel: process.env.TWIGGY_NO_MODEL === '1' || req.get('X-Twiggy-No-Model') === '1',
       backupUser: !wanted && req.get('X-Twiggy-Allow-Backup') === '1' ? userId : undefined,
       observe: (usage) => {
         if (providers.at(-1)?.model === usage.model) providers[providers.length - 1] = usage;

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tighten, type Limits } from '../rules.js';
 import {
   explicitLimits,
+  parseExclusions,
   filteredBrowse,
   Guidance,
   planSearch,
@@ -209,7 +210,10 @@ export async function runTurn(input: Input) {
     }
     if (refusal.test(s))
       return { text: 'No order placed. Your cart is unchanged.', limits: cart.constraints };
-    if (/\b(?:allergic to|allergy to|allergies? to)\b/.test(s) && !explicitLimits(s).allergens?.length)
+    if (
+      parseExclusions(s).unknown ||
+      (/\b(?:allergic to|allergy to|allergies to)\b/.test(s) && !explicitLimits(s).allergens?.length)
+    )
       throw new Guidance(
         'I cannot verify that allergy from the available labels. Which listed allergen do you mean?',
       );
@@ -376,7 +380,12 @@ export async function runTurn(input: Input) {
       f = { max_spice: source.spice_level - 1 };
     } else {
       try {
-        if (input.noModel) throw new Guidance('This request needs the language model.', 'model_disabled');
+        if (input.noModel) {
+          const question = /\blight\b/.test(s)
+            ? 'I can check spice levels, but the menu has no calorie or portion-weight data. Would you like to search for “mild food”?'
+            : 'Which dish or cuisine should I look for?';
+          throw new Guidance(question, 'model_disabled');
+        }
         f = await planSearch({
           observe: (usage) => {
             if (usage.model === 'sarvam-105b') usedBackup = true;

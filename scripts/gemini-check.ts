@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { z } from 'zod';
 
-const expectedModel = 'gemini-4-hydrogen';
+const validModel = /^gemini-[a-z0-9._-]+$/i;
 const toolName = 'search_restaurants';
 const dishName = 'Mysore Masala Dosa';
 const querySchema = z.object({ query: z.literal(dishName) }).strict();
@@ -25,13 +25,13 @@ async function check() {
   const jwt = process.env.JWT_SECRET?.trim();
   const flags = {
     googleKeyPresent: Boolean(apiKey),
-    hydrogenConfigured: model === expectedModel,
+    modelConfigured: !!model && validModel.test(model),
     databaseConfigured: !!process.env.DATABASE_URL && !process.env.DATABASE_URL.includes('USER:PASSWORD@'),
     jwtConfigured: !!jwt && jwt !== 'replace-with-a-long-random-secret',
     noConflictingKey: !process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === apiKey
   };
   console.log('Configuration', flags);
-  if (!apiKey || model !== expectedModel || !Object.values(flags).every(Boolean)) {
+  if (!apiKey || !model || !Object.values(flags).every(Boolean)) {
     throw new Error('configuration');
   }
   if (!process.argv.includes('--live')) {

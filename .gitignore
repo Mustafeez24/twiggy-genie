@@ -11,3 +11,11 @@ reports/
 *.log
 .vscode/
 __pycache__/
+
+*.sqlite*
+*.db
+*.db-*
+*.pem
+.vercel/
+playwright-report/
+test-results/
