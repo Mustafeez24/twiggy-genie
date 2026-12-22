@@ -18,21 +18,22 @@ Keep the contest links unlocked while testing. Use the existing public GitHub re
 
 ## Verify the actual public link
 
-Run from your Windows clone. Replace the example origin. Use only a deployment you control. The checks create disposable users, simulated receipts and a randomly named test account on that target. Leave the development integration suites pointed at a separate database.
+Run from your Windows clone. The URL below targets the public demo. Use only a deployment you control. The checks create disposable users, simulated receipts and a randomly named test account on that target. Leave the development integration suites pointed at a separate database.
 
 ```powershell
-$base = 'https://YOUR-SERVICE.onrender.com'
+$base = 'https://twiggy-genie-l3on.onrender.com'
 Invoke-RestMethod "$base/api/ready" -TimeoutSec 120
 Invoke-RestMethod "$base/api/voice/status"
 npm.cmd run release:check -- --base $base
 if ($LASTEXITCODE -ne 0) { throw 'Resolve the failed API or MCP step first' }
 npx.cmd playwright install chromium
-$env:PUBLIC_BASE_URL = $base
+$oldBase = $env:PUBLIC_BASE_URL
 try {
+    $env:PUBLIC_BASE_URL = $base
     npm.cmd run release:browser
     if ($LASTEXITCODE -ne 0) { throw 'Browser check failed' }
 } finally {
-    Remove-Item Env:PUBLIC_BASE_URL -ErrorAction SilentlyContinue
+    $env:PUBLIC_BASE_URL = $oldBase
 }
 ```
 

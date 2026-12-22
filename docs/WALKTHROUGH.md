@@ -1,6 +1,6 @@
 # Twenty-minute Twiggy Genie rehearsal
 
-Use these notes to practise, then explain each choice in your own words. Use your own live URL after deployment. Before presenting, open the web app in an incognito window and warm up the first request. Prepare a second terminal with `npm.cmd run release:check -- --base $base`. Close all tabs or terminal windows showing tokens. These are simulated orders.
+Use these notes to practise, then explain each choice in your own words. Use [the deployed demo](https://twiggy-genie-l3on.onrender.com) and set `$base = 'https://twiggy-genie-l3on.onrender.com'` in PowerShell. Explain that this deployment uses the catalogue and MCP tools with the external model planner and voice disabled. Before presenting, open the web app in an incognito window and warm up the first request. Prepare a second terminal with `npm.cmd run release:check -- --base $base`. Close all tabs or terminal windows showing tokens. These are simulated orders.
 
 ## 00–03 • What a real user can do
 

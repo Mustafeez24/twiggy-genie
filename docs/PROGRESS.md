@@ -1,23 +1,35 @@
 # Progress
 
+## Public deployment · 23 December 2026 IST
+
+[Open Twiggy Genie](https://twiggy-genie-l3on.onrender.com) · [Source at 8f85210](https://github.com/Mustafeez24/twiggy-genie/tree/8f852104473cfe657e014a2fd1548656a271f21a) · [Repeat the checks](RELEASE.md#verify-the-actual-public-link)
+
+The release checks ran against Render at approximately 01:40 IST (20:10 UTC on 22 December). PostgreSQL reported connected. Readiness returned 120 restaurants, 3,000 dishes and six cities. Voice was off. All receipts were simulated.
+
+- **7/7 public API and MCP groups passed.** The official SDK connected over Streamable HTTP. Requests without credentials received HTTP 401. The checks exercised all eight tools, fresh carts, menu and diet filters, budget and allergen rejection, approval ownership and replay, tracking, an SSE event, cancellation, two approvals for ₹2,058 and a declined Hinglish checkout.
+- **4/4 public Chromium scenarios passed in 51.4 seconds.** The first browser attempt failed before navigation. The runner used its environment's proxy and trusted CA for the rerun. No application change was needed. Both 390 px and 1360 px covered a budget rejection, decline, confirmation and tracker recovery after reload. The other two scenarios covered account preferences across sign-out and sign-in, and typed Hinglish.
+- **Additional browser check.** “Ideas for now” returned three late-night vegetarian street food suggestions in Bengaluru. The trace showed cart and search calls. “Add all three” produced three lines at ₹92 each. Declining kept the ₹276 cart and the app confirmed no order was placed.
+
+These checks used disposable accounts and no Gemini or Sarvam calls. The 25-intent benchmark remains local. Hosted restart recovery, idle wake-up time, external GUI use and live model quality were not measured here.
+
 | Milestone | Implementation | Local checks | Live evidence | Status / next work |
 |---|---|---|---|---|
-| M1 Auth/data | `src/server-pg.ts`, `src/db.ts`, `migrations/001_initial.sql` | Neon integration covers evaluator, signup/login/profile/logout; typecheck passed | Local Neon verified | Implemented locally; public deployment not tested |
-| M2 Commerce | `src/commerce-pg.ts`, `scripts/seed.ts` | Seed and ordering scenarios passed | Neon seed verified | Verify hosted filters and ETA |
-| M3 MCP | `src/mcp/server.ts`, `src/mcp/outputs.ts` | SDK discovered all eight tools over HTTP | Local app only | Check hosted endpoint with a real client |
-| M4 Agent | `src/agent/order.ts`, `src/agent/planner.ts` | Chat and consent tests passed | One Gemini search reported by developer | Verify multi-turn live quality |
-| M5 Guardrails | `src/commerce-pg.ts` | 55 guard checks passed | Local app only | Hidden cases unknown |
+| M1 Auth/data | `src/server-pg.ts`, `src/db.ts`, `migrations/001_initial.sql` | Neon integration covers evaluator, signup/login/profile/logout; typecheck passed | Public registration, saved preferences and login passed | Check future releases |
+| M2 Commerce | `src/commerce-pg.ts`, `scripts/seed.ts` | Seed and ordering scenarios passed | Public menu, price, filters and positive ETA passed | Check other cities |
+| M3 MCP | `src/mcp/server.ts`, `src/mcp/outputs.ts` | SDK discovered all eight tools over HTTP | Public SDK client passed all eight tools | Optional Inspector demo |
+| M4 Agent | `src/agent/order.ts`, `src/agent/planner.ts` | Chat and consent tests passed | Public multi-turn checkout and refusal passed | Gemini disabled on Render |
+| M5 Guardrails | `src/commerce-pg.ts` | 55 guard checks passed | Public diet, allergy, budget and approval checks passed | Hidden cases unknown |
 | M6 Evaluation | `scripts/eval.ts`, `scripts/evaluation/` | 20/25 with models disabled, 3 failed, 2 for review | Pending | Verify quota and measure at least 25 cases |
-| G1 trace | `src/agent/chat.ts`, `src/web/main.tsx` | Local streamed tool events and answer lines | Pending | Check host buffering |
+| G1 trace | `src/agent/chat.ts`, `src/web/main.tsx` | Local streamed tool events and answer lines | Public tool trace and NDJSON frames verified | Per-frame latency unmeasured |
 | G2 suggestions | `src/agent/suggestions.ts` | Owner isolation and eligibility checks passed | Pending | Try after simulated delivery |
-| G3 SSE | `src/order-stream.ts`, `src/web/OrderTracker.tsx` | Lifecycle and restart passed | Local delivery reported | Check hosted reconnection |
-| Hinglish | `src/agent/hinglish.ts` | Controller and Chromium checks passed | Pending | Try free-form variations |
-| Meal suggestions | `src/agent/suggestions.ts` | Five time windows and results checked | Pending | Check hosted UI |
+| G3 SSE | `src/order-stream.ts`, `src/web/OrderTracker.tsx` | Lifecycle and restart passed | Public SSE event and tracker reload passed | Test a controlled host restart separately |
+| Hinglish | `src/agent/hinglish.ts` | Controller and Chromium checks passed | Public selection and refusal passed | Try free-form variations |
+| Meal suggestions | `src/agent/suggestions.ts` | Five time windows and results checked | Public late-night suggestions passed | Try other meal windows |
 | Voice and backup | `src/sarvam/`, `src/web/Voice.tsx` | Simulated providers and browser audio passed | Disabled | Keep off until requested |
 
 ## Multi-item ordering and CI follow-up · 23 Dec 2026 IST
 
-The previous GitHub run on `ba685da` hit 17 five-second test timeouts. Five integration suites now share a loopback listener within each file and close it after the suite. The provider stubs, real MCP path and assertions remain in place. The default CI timeout for tests without their own timeout is 15 seconds. A fresh hosted run is pending.
+The previous GitHub run on `ba685da` hit 17 five-second test timeouts. Five integration suites now share a loopback listener within each file and close it after the suite. The provider stubs, real MCP path and assertions remain in place. The default CI timeout for tests without their own timeout is 15 seconds. The [follow-up GitHub Actions run](https://github.com/Mustafeez24/twiggy-genie/actions/runs/51153589925) passed on `8f85210`.
 
 The local suite passed 126 tests with one optional import check skipped, plus 14 browser tests. A fixed late-night meal window reproduced three eligible Bengaluru suggestions at ₹92 each. One MCP edit produced a ₹276 preview. Declining left zero orders. Other checks cover combined budgets, duplicates, blocked items, stale lists and restaurant mismatches.
 

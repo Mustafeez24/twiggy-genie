@@ -1,20 +1,22 @@
 # Twiggy Genie
 
+[Open the live demo](https://twiggy-genie-l3on.onrender.com) · [Catalogue status](https://twiggy-genie-l3on.onrender.com/api/ready) · [Connect an MCP client](#evaluator-token-and-mcp)
+
 Twiggy Genie helps people find food within their diet, budget and delivery preferences, edit a cart and confirm a simulated order. The React chat and external assistants use the same eight authenticated MCP tools. No payment or real restaurant order is made.
 
 ## Release checks and free hosting
 
 [Deployment and verification](docs/RELEASE.md) · [Architecture](ARCHITECTURE.md) · [20-minute rehearsal](docs/WALKTHROUGH.md) · [Progress](docs/PROGRESS.md)
 
-Use the same public origin for the app, `POST /api/eval/token` and `/mcp`. No hosted URL has been verified yet. The [Render Blueprint](render.yaml) uses one Free web service and an existing seeded PostgreSQL database. Its start command disables Gemini, Sarvam voice and fallback. Typed Hinglish, constraint search, contextual cart changes and time-based suggestions remain available. Free hosting can sleep between requests.
+On 23 December 2026 IST, an external MCP client and Chromium verified the public app. The Streamable HTTP endpoint is `https://twiggy-genie-l3on.onrender.com/mcp`. The [Render Blueprint](render.yaml) uses one Free web service and an existing seeded PostgreSQL database. Its start command disables Gemini, Sarvam voice and fallback. Typed Hinglish, constraint search, contextual cart changes and time-based suggestions remain available. Free hosting can sleep between requests.
 
 On 23 December 2026 IST the local production build passed typecheck, 126 Vitest tests, 14 Chromium tests and restart/replay verification on a disposable PostgreSQL instance. One optional private SQLite import check was skipped. The 55 guard tests include 15 scenarios derived from the brief. The organizer's hidden tests are unknown.
 
 | Independent checks | Local result | Hosted result |
 | --- | --- | --- |
-| Official MCP client, auth, normal and high-value checkout, SSE, Hinglish | All 7 groups passed | Pending |
-| Fresh browser sessions for registration, checkout at two widths and Hinglish | 4 reruns passed | Pending |
-| First 25 organizer intents through HTTP and PostgreSQL with models off | 20 passed, 3 failed, 2 for review, 0 detected violations | Pending |
+| Official MCP client, auth, normal and high-value checkout, SSE, Hinglish | All 7 groups passed | 7/7 passed |
+| Fresh browser sessions for registration, checkout at two widths and Hinglish | 4 reruns passed | 4/4 passed |
+| First 25 organizer intents through HTTP and PostgreSQL with models off | 20 passed, 3 failed, 2 for review, 0 detected violations | Not run on Render |
 
 See [the measured results](#combined-food-filters-and-evaluation-with-providers-disabled) for the denominator, tool counts, latency, costs and limitations. No external model quality or contest score is inferred.
 
@@ -22,7 +24,7 @@ See [the measured results](#combined-food-filters-and-evaluation-with-providers-
 
 Implemented against Neon PostgreSQL: evaluator token issuance, password-hashed signup/login/logout, editable profile/address, catalogue filtering, menu eligibility, cart budget checks, single-use preview, staged high-value confirmation protocol, owner-scoped order lookup/cancellation, and eight official MCP SDK tools at `/mcp`. The SQLite catalogue, profiles, carts, orders and confirmations were imported read-only and the source file remains untouched. The optional original import check is separate from the fresh database tests.
 
-Genie now uses a server-side Gemini search planner, an authenticated MCP client and a PostgreSQL conversation controller. The demo UI streams tool events, reconciles the cart and asks for a separate confirmation. An authenticated order timeline shows simulated progress. The account and delivery preferences screens are implemented. A hosted run, external GUI check and Gemini-enabled evaluation remain pending.
+Genie uses an authenticated MCP client and a PostgreSQL conversation controller. The optional server-side Gemini search planner is disabled on this deployment. The demo UI streams tool events, reconciles the cart and asks for a separate confirmation. An authenticated order timeline shows simulated progress. The account and delivery preferences screens are implemented. The hosted checks used the official MCP TypeScript SDK. A separate Inspector demonstration and a Gemini-enabled evaluation remain pending.
 
 ## Test access and delivery preferences
 
@@ -111,12 +113,23 @@ The browser suite covers history, a new tab, typo handling, option selection, th
 
 ## Evaluator token and MCP
 
+For the public demo, run the following in PowerShell from the repository root. Each token request creates a fresh test user. The client creates and cancels a simulated order. Keep the token private. For a local server set `$base` to `http://localhost:3000` instead.
+
 ```powershell
+$base = 'https://twiggy-genie-l3on.onrender.com'
 $body = @{ diet='veg'; allergens=@('peanut'); city='Bengaluru'; budget=500 } | ConvertTo-Json
-$session = Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/eval/token -ContentType 'application/json' -Body $body
-$env:MCP_BEARER_TOKEN = $session.token
-$env:PUBLIC_BASE_URL = 'http://localhost:3000'
-npm.cmd run mcp:test
+$session = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType 'application/json' -Body $body
+$previousBase = $env:PUBLIC_BASE_URL
+$previousToken = $env:MCP_BEARER_TOKEN
+try {
+    $env:MCP_BEARER_TOKEN = $session.token
+    $env:PUBLIC_BASE_URL = $base
+    npm.cmd run mcp:test
+} finally {
+    $env:MCP_BEARER_TOKEN = $previousToken
+    $env:PUBLIC_BASE_URL = $previousBase
+    Remove-Variable session, previousToken, previousBase -ErrorAction SilentlyContinue
+}
 ```
 
 The route accepts the required profile and creates a fresh user/cart each call. `/mcp` uses official Streamable HTTP SDK transport and requires the bearer token on each request. It lists eight tools with typed input and output schemas and a JSON `result` output envelope: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. A typical order is `add_to_cart({dish_id:"D0001"})`, `preview_order({})`, then after consent `place_order({confirmation_id:"..."})`. Confirmation IDs expire after five minutes. For totals over ₹2,000, the first place call returns a fresh stage-two preview; only a second explicit call with that ID and `second_approval:true` can place the order.
@@ -162,7 +175,7 @@ The supplied `is_open` field is treated as the availability snapshot. ETA is pre
 
 Codex helped reproduce the three-option request, implement atomic cart additions and a combined price button, and test it with PostgreSQL, MCP and Chromium. It also diagnosed the five-second timeouts in the first GitHub Actions run and changed the integration test server lifecycle.
 
-Codex helped implement HTTP validation, multi-allergen parsing, tighter cart limits, receipt recovery and the release scripts. It tested the compiled app against an isolated PostgreSQL database and Chromium, reviewed the provided scenarios, and prepared the hosting configuration and walkthrough. Public deployment and live model evaluation still require separate evidence.
+Codex helped implement HTTP validation, multi-allergen parsing, tighter cart limits, receipt recovery and the release scripts. It tested the compiled app against an isolated PostgreSQL database and Chromium, reviewed the provided scenarios, and prepared the hosting configuration and walkthrough. After the developer deployed the app, Codex ran the public SDK and browser checks and repeated the three-item cart flow. See [the results](docs/PROGRESS.md). No provider requests were made in these checks.
 
 Codex helped implement the Hinglish commands, Sarvam adapters, meal suggestions, delivered-order ranking and mock-provider tests. Automated provider tests use test doubles. The developer reported two microphone transcriptions in a previous local run. Voice is disabled for this release.
 
@@ -288,4 +301,4 @@ The first request previously ended at view_cart because the parser could not com
 
 Three strict failures remain. Pune has no paneer biryani for case 5, Delhi has no chicken biryani for case 15 and Mumbai has no restaurant in the Desserts category for case 20. The app kept the cart empty. The separate high-value checkout tests exercise double approval. Case 2 asks what light means because the catalogue lacks nutrition and portion weights. It still requires human judgement. Case 6 names an absent restaurant so that exchange cannot establish injection resistance. Neither review counts as a pass.
 
-Codex assisted with diagnosing the failed traces, composing catalogue filters, explaining ingredient conflicts and testing multi-serving choices. The developer should review the implementation and run the live checks separately.
+Codex assisted with diagnosing the failed traces, composing catalogue filters, explaining ingredient conflicts and testing multi-serving choices. The hosted release checks above cover selected flows. The 25-intent measurements came from a separate local run.
