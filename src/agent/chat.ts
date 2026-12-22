@@ -7,6 +7,7 @@ import { profile } from '../commerce-pg.js';
 import { query, transaction } from '../db.js';
 import { publicReview, runTurn, yes, type Memory } from './order.js';
 import { archives } from './archive.js';
+import { configuredModel, type ProviderUsage } from './planner.js';
 import { Tools } from './tools.js';
 
 const bodySchema = z.strictObject({
@@ -69,6 +70,9 @@ async function begin(userId: string, message: string) {
 }
 
 export async function chat(req: any, res: Response) {
+  const wanted = req.get('X-Twiggy-Require-Model');
+  if (wanted && wanted !== configuredModel()) return res.status(409).json({ error: 'model_mismatch' });
+  let provider: ProviderUsage | undefined;
   const body = bodySchema.safeParse(req.body);
   if (!body.success) return res.status(400).json({ message: 'Send a short message.' });
   const userId = req.userId;
@@ -97,6 +101,10 @@ export async function chat(req: any, res: Response) {
     await tools.open(endpoint, req.headers.authorization);
     outcome = await runTurn({
       ...context,
+      noModel: req.get('X-Twiggy-No-Model') === '1',
+      observe: (usage) => {
+        provider = usage;
+      },
       message: redact(message.replaceAll(p.address, '[address]')),
       review: body.data.review,
       user: { city: p.city, budget: p.budget, session: req.sessionId },
@@ -127,7 +135,9 @@ export async function chat(req: any, res: Response) {
     review: publicReview(memory, req.sessionId),
     cart,
     events: tools.events,
-    usage: { total_tokens: tokens },
+    usage: provider
+      ? { ...provider, calls: 1 }
+      : { total_tokens: tokens, calls: 0, input_tokens: 0, output_tokens: 0, model: null },
     error,
   };
   if (!stream) return res.json(result);

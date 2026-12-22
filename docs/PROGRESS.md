@@ -73,3 +73,22 @@ Before the fix, two isolated regression tests failed. “Need briyani” timed o
 After the fix, typecheck and build passed. Vitest passed 39 checks on isolated PostgreSQL with one optional legacy test skipped. Six Chromium checks passed with provider keys disabled, including fresh chat on reload, simulated inactivity, history on desktop and mobile, refusal of old approvals, the favicon resource and demo recovery in a new tab. These are regression checks, separate from the 40 supplied intents. Next, measure intents under an agreed provider budget and verify public deployment.
 
 Suggested commit — fix: add recent chat history, reliable menu choices and a Twiggy tab icon
+
+## 22 Dec 2026 • Evaluation runner and multi-portion ordering
+
+A regression against the previous selection logic reproduced a lost quantity on a Mumbai request for two portions. The first failure excerpt from the integration test was:
+
+```text
+AssertionError: expected 1 to be 2 // Object.is equality
+expect(selected.cart.lines[0].quantity).toBe(2);
+```
+
+The selection handler added one item regardless of the request. It now carries servings into the option price, selection and preview. The test passes. The subsequent smoke run selected two portions at ₹184 each and stored one order for ₹368 after confirmation. A separate regression checks that a missing restaurant does not result in a silent substitution.
+
+The first smoke report (16:55:52 UTC) flagged a missing receipt ETA. The evaluator had applied the cart schema to an order. The corrected scorer validates ETA on choices and carts, independently computes travel time, and compares the saved receipt with the approved items and total. A test still catches an incorrect displayed ETA.
+
+Verification against a disposable seeded PostgreSQL database included typecheck, build, 49 passing Vitest tests, one optional SQLite import check skipped and 6 passing Chromium tests. The 16:59:53 UTC smoke report passed 3/3 with no violations and no provider calls. A call cap below the selected case count was rejected before network access.
+
+Next, verify free quota before a small live test and the required 25 or more measured cases. Publish actual numbers, review uncertain cases, and verify deployment separately. No live model quality, hidden score or ranking is inferred here.
+
+Suggested commit — feat: add independent ordering evaluations and preserve requested portions

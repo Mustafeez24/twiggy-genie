@@ -69,7 +69,7 @@ app.get('/api/ready', async (_req, res) => {
     );
     const row = r.rows[0],
       ok = row.restaurants === 120 && row.dishes === 3000 && row.cities === 6;
-    res.status(ok ? 200 : 503).json({ ok, ...row });
+    res.status(ok ? 200 : 503).json({ ok, ...row, evaluation_version: 1 });
   } catch {
     res.status(503).json({ ok: false });
   }
@@ -269,6 +269,23 @@ app.post(
     if (typeof req.body.confirmation_id !== 'string')
       throw new commerce.CommerceError('confirmation_required', 'Confirm a current preview first.');
     return commerce.place(req.userId, req.body.confirmation_id, req.body.second_approval === true);
+  }),
+);
+// Owner-only receipts let clients reconcile an uncertain placement independently of chat.
+app.get(
+  '/api/orders',
+  auth,
+  route(async (req) => {
+    const { rows } = await query(
+      `
+    SELECT o.id,o.total,o.status,o.restaurant_id,
+      (SELECT jsonb_agg(jsonb_build_object('dish_id',i.dish_id,'quantity',i.quantity,
+        'line_total',i.line_total) ORDER BY i.id) FROM order_items i WHERE i.order_id=o.id) AS lines,
+      (SELECT jsonb_agg(h.status ORDER BY h.occurred_at,h.id) FROM order_status_history h WHERE h.order_id=o.id) AS transitions
+    FROM orders o WHERE o.user_id=$1 ORDER BY o.created_at DESC LIMIT 20`,
+      [req.userId],
+    );
+    return { orders: rows };
   }),
 );
 app.get(

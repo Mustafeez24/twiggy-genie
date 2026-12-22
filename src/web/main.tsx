@@ -31,6 +31,7 @@ type Message = { role: 'user' | 'assistant'; text: string };
 type Review = { turn: string; stage: number; expires: number };
 type Trace = { step: number; tool: string; state: string; duration_ms?: number };
 type Choice = {
+  servings?: number;
   id: string;
   name: string;
   restaurant_name: string;
@@ -448,7 +449,8 @@ function App() {
                             <div className="result" key={d.id}>
                               <div>
                                 <strong>
-                                  {n + 1}. {d.name}
+                                  {n + 1}. {(d.servings ?? 1) > 1 ? d.servings + ' × ' : ''}
+                                  {d.name}
                                 </strong>
                                 <span>
                                   {d.restaurant_name} · {d.eta_minutes} min
@@ -469,7 +471,7 @@ function App() {
                                 </small>
                               </div>
                               <div>
-                                <b>₹{d.price}</b>
+                                <b>₹{d.price * (d.servings ?? 1)}</b>
                                 <button
                                   disabled={busy}
                                   aria-label={'Add ' + d.name + ' option ' + (n + 1)}

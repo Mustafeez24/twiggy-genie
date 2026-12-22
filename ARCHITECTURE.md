@@ -36,3 +36,11 @@ Cart buttons submit edits through the same authenticated chat controller as type
 The active thread has ID `genie`. On page entry the client calls `POST /api/chat/new` before restoring profile, cart and active order information. The same row lock used for manual chat resets serializes archival and invalidates pending chat consent. Repeated resets with no messages add no entries. The active conversation is shared across tabs for that user.
 
 `GET /api/chat/history` includes owner-scoped archive titles ordered by latest activity. `GET /api/chat/archives/:id` returns only text and role for an eligible conversation. Each endpoint checks a rolling 24-hour visibility window against database time. Opening an archive does not extend its lifetime, change the current thread or reveal approval state. An archive is separate from the model context. There is no scheduled deletion in this change.
+
+## Evaluation and order evidence
+
+The runner creates a fresh profile through the public evaluator route and sends the original request to the ordinary streaming chat endpoint. Only the scorer reads expected outcomes. It independently checks catalogue records, travel time, restrictions and prices. The client reads the authenticated cart, profile, conversation and recent receipts after each turn. `GET /api/orders` is limited to the caller's 20 most recent orders and omits address and confirmation data.
+
+The simulated customer selects the first safe option on an explicit ordering request. An affirmative turn requires a matching unexpired persisted review, an unchanged safe basket, a visible total and no existing order. High-value approval requires a separate second review. The commerce service retains authority over all writes. The report strips identifiers from reply text and records transitions, prices and quantities. Receipt checks use the approved basket because the order snapshot does not persist the displayed ETA.
+
+A request can opt out of model use or require the configured model. Neither header lets a client pick a different model. Serving counts travel with search options and are used for both display and cart edits. When a named restaurant cannot be matched, Genie asks for clarification before changing the cart.

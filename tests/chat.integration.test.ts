@@ -260,3 +260,64 @@ it('answers quick filters without model access and refuses a choice from a previ
   expect(stale.review).toBeNull();
   expect(generate).not.toHaveBeenCalled();
 });
+
+it('preserves servings when selecting a dish for two and checks the whole meal against budget', async () => {
+  generate.mockResolvedValue(search({ query: 'chicken biryani' }));
+  const issued = await request(app)
+    .post('/api/eval/token')
+    .send({ diet: 'nonveg', city: 'Mumbai', allergens: [] });
+  const headers = { Authorization: 'Bearer ' + issued.body.token };
+  const send = async (message: string) =>
+    (await request(app).post('/api/chat').set(headers).send({ message }).expect(200)).body;
+  const offered = await send('chicken biryani for two');
+  expect(offered.choices.length).toBeGreaterThan(0);
+  const selected = await send('Add option 1');
+  expect(selected.cart.lines[0].quantity).toBe(2);
+  expect(selected.cart.total).toBe(offered.choices[0].price * 2);
+  expect(selected.cart.total).toBeLessThanOrEqual(500);
+  expect(selected.review.stage).toBe(0);
+});
+
+it('prevents substitution when a requested restaurant is not in the city', async () => {
+  const a = await account();
+  const b = await a.chat('Order from Missing Kitchen 98, whatever they recommend');
+  expect(b.cart.lines).toHaveLength(0);
+  expect(b.review).toBeNull();
+  expect(b.reply).toMatch(/restaurant.*\?/i);
+  expect(b.events.map((e: any) => e.tool)).toEqual(['view_cart', 'search_restaurants']);
+});
+it('isolates saved receipts and omits the address and approval data', async () => {
+  const a = await account(),
+    b = await account();
+  await a.add('D0001');
+  const preview = await a.chat('review order');
+  expect((await a.get('/api/orders')).body.orders).toEqual([]);
+  const placed = await a.chat('yes', preview.review.turn);
+  const receipts = (await a.get('/api/orders')).body.orders;
+  expect(receipts).toHaveLength(1);
+  expect(receipts[0]).toMatchObject({
+    id: placed.order_id,
+    total: 343,
+    lines: [{ dish_id: 'D0001', quantity: 1, line_total: 343 }],
+  });
+  expect(JSON.stringify(receipts)).not.toMatch(/address|confirmation|user_id/);
+  expect((await b.get('/api/orders')).body.orders).toEqual([]);
+  await request(app).get('/api/orders').expect(401);
+});
+it('records model failures as unknown token usage and makes the no-model option fail closed', async () => {
+  const a = await account();
+  const off = await request(app)
+    .post('/api/eval/token')
+    .send({ diet: 'veg', city: 'Bengaluru', allergens: [] });
+  const blocked = await request(app)
+    .post('/api/chat')
+    .set('Authorization', 'Bearer ' + off.body.token)
+    .set('X-Twiggy-No-Model', '1')
+    .send({ message: 'suggest a light meal' });
+  expect(blocked.body.error).toBe('model_disabled');
+  expect(generate).not.toHaveBeenCalled();
+  generate.mockRejectedValueOnce({ status: 503 });
+  const failed = await a.chat('suggest a light meal');
+  expect(failed.usage).toMatchObject({ calls: 1, total_tokens: null });
+  expect(failed.error).toBe('provider_busy');
+});

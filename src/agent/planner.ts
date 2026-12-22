@@ -84,7 +84,21 @@ export function quantity(s: string) {
   );
 }
 
+export type ProviderUsage = {
+  model: string;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+};
+export function configuredModel() {
+  const value = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
+  if (!/^gemini-[a-z0-9._-]+$/i.test(value))
+    throw new Guidance('Model configuration unavailable.', 'provider_model');
+  return value;
+}
+
 export type PlannerInput = {
+  observe?: (usage: ProviderUsage) => void;
   message: string;
   city: string;
   previous: string[];
@@ -180,8 +194,10 @@ export async function planSearch(input: PlannerInput): Promise<Search> {
         retryOptions: { attempts: 1 },
       },
     });
+    const model = configuredModel();
+    input.observe?.({ model, input_tokens: null, output_tokens: null, total_tokens: null });
     const result = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen',
+      model,
       contents: JSON.stringify({
         city: input.city,
         recentRequests: input.previous,
@@ -228,7 +244,15 @@ export async function planSearch(input: PlannerInput): Promise<Search> {
         },
       },
     });
-    input.usage(result.usageMetadata?.totalTokenCount ?? 0);
+    const total = result.usageMetadata?.totalTokenCount ?? null;
+    const prompt = result.usageMetadata?.promptTokenCount ?? null;
+    input.observe?.({
+      model,
+      input_tokens: prompt,
+      total_tokens: total,
+      output_tokens: total != null && prompt != null && total >= prompt ? total - prompt : null,
+    });
+    input.usage(total ?? 0);
     const calls = result.functionCalls ?? [];
     if (calls.length === 1 && calls[0].name === input.searchName) {
       const parsed = argumentsSchema.safeParse(calls[0].args);
@@ -262,6 +286,7 @@ export function quickSearch(raw: string): Search | undefined {
     .replace(/^(?:please )?(?:i )?(?:need|show(?: me)?|search(?: for)?|find(?: me)?|looking for) /, '')
     .replace(/^(?:some |a |an )/, '')
     .replace(/ please$/, '')
+    .replace(/ for (?:[1-9]|1[0-9]|20|one|two|three|four|five|six|seven|eight|nine|ten)$/, '')
     .replace(/\b(?:briyani|biriyani|biryani|biryaani|biryanee|birani)\b/g, 'biryani');
   const match = words.match(
     /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:dum |paneer |chicken |mutton |egg )?biryani|masala dosa|dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|pizza|burger|idli|noodles|fried rice|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,

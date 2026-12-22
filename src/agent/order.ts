@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { tighten, type Limits } from '../rules.js';
-import { explicitLimits, Guidance, planSearch, quickSearch, quantity, type Search } from './planner.js';
+import {
+  explicitLimits,
+  Guidance,
+  planSearch,
+  quickSearch,
+  quantity,
+  type Search,
+  type ProviderUsage,
+} from './planner.js';
 import type { Emit, Tools } from './tools.js';
 
 type Line = { dish_id: string; name: string; quantity: number; line_total: number; spice_level: number };
@@ -32,7 +40,7 @@ type Pending = { id: string; stage: number; turn: string; session: string; expir
 export type Memory = {
   text: string;
   pending?: Pending;
-  choices?: Dish[];
+  choices?: (Dish & { servings?: number })[];
   limits?: Limits;
   order?: string;
 };
@@ -45,6 +53,8 @@ type Input = {
   user: User;
   tools: Tools;
   emit: Emit;
+  observe?: (usage: ProviderUsage) => void;
+  noModel?: boolean;
 };
 export const yes = /^(?:yes|confirm|yes please|confirm order|yes again|haan)[.!]?$/i;
 const refusal = /^(?:no|no thanks|stop|never mind|nope|cancel|don’t|don't|no thanks,? cancel)[.!]?$/i;
@@ -216,7 +226,7 @@ export async function runTurn(input: Input) {
       const choice = last.choices?.[n - 1];
       if (!choice)
         throw new Guidance('I don’t have that option in the current list. Which dish should I look for?');
-      return edit('add', choice.id, 1);
+      return edit('add', choice.id, choice.servings ?? 1);
     }
     if (/^(?:something|anything)(?: (?:good|nice|tasty|delicious))?[.!]?$/.test(s))
       throw new Guidance('Which cuisine or spice level sounds good?');
@@ -232,6 +242,14 @@ export async function runTurn(input: Input) {
       /^(?:please |can you |could you )?(?:order|add|get me|bring me|i want|i’ll have|i'll have|swap|replace|switch)\b/.test(
         s,
       );
+    // A request for a venue alone is a request for options. Never silently pick another venue.
+    const venueOnly =
+      /^(?:please )?(?:order|show|recommend|suggest)(?: something)? from ([^,!?]{1,80})(?:,.*)?[.!?]?$/.exec(
+        s,
+      );
+    const venue = (venueOnly?.[1] ?? /\bfrom ([a-z][a-z &’'-]{1,65} \d+)\b/.exec(s)?.[1])
+      ?.trim()
+      .replace(/\.$/, '');
     const count = qty ?? source?.quantity ?? 1;
     const remaining =
       Math.min(user.budget, limits.max_total ?? Infinity) - cart.total + (source?.line_total ?? 0);
@@ -241,14 +259,17 @@ export async function runTurn(input: Input) {
     let notice = '';
     let f: Search;
     const direct = !wantsItem && !swap ? quickSearch(message) : undefined;
-    if (direct) f = direct;
+    if (venueOnly && venue) f = { query: venue };
+    else if (direct) f = direct;
     else if (source && milder) {
       if (source.spice_level === 0)
         throw new Guidance('This is already at the mildest spice level. Which dish would you prefer?');
       f = { max_spice: source.spice_level - 1 };
     } else {
       try {
+        if (input.noModel) throw new Guidance('This request needs the language model.', 'model_disabled');
         f = await planSearch({
+          observe: input.observe,
           message,
           city: user.city,
           previous: input.previous,
@@ -292,7 +313,13 @@ export async function runTurn(input: Input) {
       ...(eta ? { max_eta: Math.min(Number(eta[1]), f.max_eta ?? Infinity) } : {}),
       max_price: Math.max(0, Math.min(f.max_price ?? Infinity, Math.floor(available / count))),
     });
-    const options = candidates.filter((d) => d.id !== source?.dish_id).slice(0, 3);
+    const options = candidates
+      .filter((d) => d.id !== source?.dish_id && (!venue || d.restaurant_name.toLowerCase() === venue))
+      .slice(0, 3);
+    if (!options.length && venue)
+      return {
+        text: 'I couldn’t find a match at that restaurant in your city with these filters. Which restaurant should I check instead?',
+      };
     if (!options.length)
       return {
         text:
@@ -301,9 +328,9 @@ export async function runTurn(input: Input) {
           cap +
           ' and your current filters. Would you like a different dish?',
       };
-    if (wantsItem) return edit(swap ? 'swap' : 'add', options[0].id, count, source?.dish_id);
+    if (wantsItem && !venueOnly) return edit(swap ? 'swap' : 'add', options[0].id, count, source?.dish_id);
     return {
-      choices: options,
+      choices: options.map((d) => ({ ...d, servings: count })),
       text:
         notice +
         options
@@ -312,9 +339,10 @@ export async function runTurn(input: Input) {
               i +
               1 +
               '. ' +
+              (count > 1 ? count + ' × ' : '') +
               d.name +
               ' · ₹' +
-              d.price +
+              d.price * count +
               ' · ' +
               d.restaurant_name +
               ' · ' +
