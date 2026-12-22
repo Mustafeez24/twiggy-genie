@@ -6,6 +6,8 @@ dist/
 build/
 coverage/
 local-input/
+data/
+reports/
 *.log
 .vscode/
 __pycache__/
