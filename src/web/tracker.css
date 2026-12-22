@@ -1,0 +1,17 @@
+.tracker{margin:14px 0;padding:16px 17px;background:#f6f7ee;border:1px solid #e1e6d1;border-radius:14px}
+.tracker-heading,.tracker-actions{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.tracker-heading strong{display:block;font-size:18px;margin-top:3px}
+.tracker small{font-size:11px;color:#535b46}
+.tracker-heading span{font-size:11px;font-weight:600;color:#596046}
+.tracker .live:before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:#527526}
+.tracker ol{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;margin:16px 0 10px;padding:0;list-style:none}
+.tracker li{border-top:4px solid #d9ddce;padding:7px 1px;font-size:11px;color:#606554}
+.tracker .reached{border-color:#6b8033;color:#3b4d1b;font-weight:600}
+.tracker time{display:block;font-weight:400;font-size:10px;color:#5e654e;margin-top:3px}
+.tracker button{background:none;color:#804024;border:1px solid #ccbda9;padding:6px 9px;border-radius:6px;font:inherit;font-size:11px;margin:2px}
+@media(max-width:540px){
+  .tracker{padding:13px}
+  .tracker ol{display:block}
+  .tracker li{border-top:0;border-left:4px solid #d9ddce;display:flex;justify-content:space-between;padding:3px 8px;margin:2px 0}
+  .tracker time{margin:0}
+}

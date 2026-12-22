@@ -6,7 +6,39 @@ Twiggy Genie is a local prototype for the India AI Open 2026 ordering challenge.
 
 Implemented against Neon PostgreSQL: evaluator token issuance, password-hashed signup/login/logout, editable profile/address, catalogue filtering, menu eligibility, cart budget checks, single-use preview, staged high-value confirmation protocol, owner-scoped order lookup/cancellation, and eight official MCP SDK tools at `/mcp`. The SQLite catalogue, profiles, carts, orders and confirmations were imported read-only and the source file remains untouched. The optional original import check is separate from the fresh database tests.
 
-Still incomplete: the React page does not yet expose the complete preview and confirmation flow reliably; order progression, SSE and the persistent consent controller are unfinished. Gemini chat needs `GOOGLE_API_KEY`; no real model evaluation or public deployment was run. The local MCP client test passed against the local Neon-backed endpoint, not a public deployment.
+Genie now uses a server-side Gemini search planner, an authenticated MCP client and a PostgreSQL conversation controller. The demo UI streams tool events, reconciles the cart and asks for a separate confirmation. An authenticated order timeline shows simulated progress. The full account UI, measured intent evaluations and public deployment are pending.
+
+## Try the ordering flow
+
+Use the development database and the setup below. Set `GEMINI_MODEL=gemini-4-hydrogen` and a server-side `GOOGLE_API_KEY` privately for search. The demo creates a fresh vegetarian Bengaluru user with a peanut restriction and ₹500 budget. For a quick check, send each line separately.
+
+1. “Show masala dosa”
+2. “Add first”
+3. “Make it two” (the cart stays unchanged if two exceed the limit)
+4. “Review order”
+5. “No” to decline, or “Yes” to simulate purchase of the current preview
+
+The web app requests `application/x-ndjson` from `POST /api/chat` to receive live tool events, cart changes, answer lines and the final state. Ordinary JSON clients can send `{"message":"Review order"}` and receive the full result. `GET /api/chat/history` restores the last 20 messages for the signed-in user. Only the same session may confirm its review. A review reference in the UI identifies a chat turn, separate from the MCP confirmation ID. Above ₹2,000 use the second button or type “yes again” at the second prompt.
+
+The model can request filtered search or clarification. The server decides whether to edit, preview, approve or track, and builds factual replies from results. It sends up to three recent user requests with the current request to Gemini. Use simulated data only. Chat history persists in the database. Model calls have a 40-second timeout and no automatic retry. If the provider fails, a simple browse request such as “Show me masala dosa” can use a labelled, read-only MCP catalogue search. The server logs an error category, HTTP status when available and elapsed milliseconds. Never paste private credentials into chat. The controller limits a turn to eight tool steps and a 55-second deadline. It connects to the app's own listening port over loopback, so use a long-running Node host with loopback networking.
+
+`add_to_cart` keeps its original arguments and supports optional `action` values `add`, `set`, `remove` and `swap`. Pass the existing dish as `replace_dish_id` for swaps and the new dish as `dish_id`. Use `expected_version` for conflict detection. Additional `constraints` on search, edits and preview can narrow diet, allergens and total budget. Natural language recognition is limited. Free-form edits outside supported phrases can require clarification.
+
+## Live simulated orders
+
+After confirming, leave the chat open or refresh it. The latest order in the conversation appears below the chat with its status history. Ask “Track order” for a fresh snapshot, or “Track TG-12345678” with your own ID. Older simulated orders can already be delivered on their first read.
+
+| Time after placement | State |
+| --- | --- |
+| 0 seconds | PLACED |
+| 15 seconds | ACCEPTED |
+| 2 minutes | PREPARING |
+| 2 minutes 30 seconds | OUT_FOR_DELIVERY |
+| 3 minutes | DELIVERED |
+
+This accelerated demo is independent of the food delivery estimate. Use Cancel order and confirm the action before preparation starts. An explicit chat command such as “Cancel order TG-12345678” with your own order ID also cancels. A declined checkout leaves the cart alone. Cancelling a placed order is terminal and does not refill the cart.
+
+Use a bearer token with `GET /api/orders/:id` or `GET /api/orders/:id/events`. The latter sends server-sent events named `order` with a full snapshot on connection and on status changes. It checks every five seconds, revalidates the session and stops on delivery or cancellation. The web client reconnects with the Authorization header. The MCP tools `track_order` and `cancel_order` use the same database rules. No additional migrations or dependencies are required.
 
 ## Local setup (PowerShell)
 
@@ -56,4 +88,4 @@ The supplied `is_open` field is treated as the availability snapshot. ETA is pre
 
 ## AI usage log
 
-Gemini is configured as the planned server-side conversational model through `GOOGLE_API_KEY` and `GEMINI_MODEL`. Tool schemas are discovered from Twiggy's MCP endpoint. Provider calls were not run in this workspace because no key was configured. No evaluation score is claimed. The evaluation harness calls chat for one sample by default and reports pass as null until scoring is implemented. Requests can consume provider quota. Set EVAL_LIMIT explicitly to change the sample count.
+Codex helped implement and test the chat controller, MCP client, cart edits and web UI. The developer reported one live Hydrogen connectivity test of search (194 tokens, 19,985 ms for the whole script). The test suite isolates provider calls with test doubles. The expanded planner and multi-turn flow still need live model validation. The current evaluation harness calls chat for one sample by default and reports pass as null until scoring is implemented. Requests can consume provider quota. No intent success rate is claimed.

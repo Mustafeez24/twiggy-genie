@@ -1,0 +1,123 @@
+import type { Response } from 'express';
+import { z } from 'zod';
+import { profile } from '../commerce-pg.js';
+import { query, transaction } from '../db.js';
+import { publicReview, runTurn, yes, type Memory } from './order.js';
+import { Tools } from './tools.js';
+
+const bodySchema = z.strictObject({
+  message: z.string().trim().min(1).max(1200),
+  review: z.string().uuid().optional(),
+});
+const recent = `SELECT role,content,id,created_at > now()-interval '65 seconds' AS active
+  FROM conversation_history WHERE user_id=$1 AND conversation_id='genie' ORDER BY id DESC LIMIT 20`;
+const record = `INSERT INTO conversation_history(user_id,conversation_id,role,content)
+  VALUES ($1,'genie',$2,$3) RETURNING id`;
+
+function redact(s: string) {
+  return s
+    .replace(/(?:https?:\/\/|postgres(?:ql)?:\/\/|Bearer\s+|AIza|npg_)\S+/gi, '[private]')
+    .replace(/\b[\w.-]+@[\w.-]+\b|\b\d{9,}\b/g, '[private]');
+}
+
+export async function history(req: any, res: Response) {
+  const { rows } = await query(recent, [req.userId]);
+  const last = rows[0]?.role === 'assistant' ? rows[0].content : {};
+  const orderId = rows.find((r) => r.role === 'assistant' && r.content.order)?.content.order;
+  res.json({
+    order_id: orderId,
+    messages: rows.reverse().map((r) => ({ role: r.role, text: r.content.text })),
+    review: publicReview(last, req.sessionId),
+  });
+}
+
+// A short row lock serializes admission. Never hold a DB connection while waiting for the LLM.
+async function begin(userId: string, message: string) {
+  return transaction(async (tx) => {
+    await tx.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
+    const { rows } = await tx.query(recent, [userId]);
+    const first = rows[0];
+    if (first?.role === 'user' && first.active) return null;
+    const last: Memory = first?.role === 'assistant' ? first.content : { text: '' };
+    if (last.pending && !yes.test(message)) {
+      await tx.query('UPDATE order_confirmations SET used=true WHERE id=$1 AND user_id=$2', [
+        last.pending.id,
+        userId,
+      ]);
+    }
+    await tx.query(record, [userId, 'user', { text: redact(message) }]);
+    const previous = rows
+      .filter((r) => r.role === 'user')
+      .slice(0, 3)
+      .reverse()
+      .map((r) => r.content.text.slice(0, 200));
+    return { last, previous };
+  });
+}
+
+export async function chat(req: any, res: Response) {
+  const body = bodySchema.safeParse(req.body);
+  if (!body.success) return res.status(400).json({ message: 'Send a short message.' });
+  const userId = req.userId;
+  const p = await profile(userId);
+  const message = body.data.message;
+  const context = await begin(userId, message.replaceAll(p.address, '[address]'));
+  if (!context) return res.status(409).json({ message: 'Another turn is in progress. Please wait.' });
+  const stream = req.headers.accept === 'application/x-ndjson';
+  if (stream) {
+    res.set({
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-store, no-transform',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+  }
+  const emit = (o: object) => {
+    if (stream && !res.destroyed) res.write(JSON.stringify(o) + '\n');
+  };
+  const signal = AbortSignal.timeout(55000);
+  const tools = new Tools(emit, signal);
+  let outcome;
+  try {
+    // Use only the local listener. Never forward credentials to a Host header or request URL.
+    const endpoint = new URL('http://127.0.0.1:' + req.socket.localPort + '/mcp');
+    await tools.open(endpoint, req.headers.authorization);
+    outcome = await runTurn({
+      ...context,
+      message: redact(message.replaceAll(p.address, '[address]')),
+      review: body.data.review,
+      user: { city: p.city, budget: p.budget, session: req.sessionId },
+      tools,
+      emit,
+    });
+  } catch {
+    const uncertain = tools.events.some((e) => e.tool === 'place_order');
+    outcome = {
+      memory: {
+        text: uncertain
+          ? 'I couldn’t verify placement. Check your orders before retrying.'
+          : 'I lost contact with the food service. Refresh your cart before trying again.',
+      } as Memory,
+      tokens: 0,
+      error: 'service_unavailable',
+      cart: null,
+    };
+  } finally {
+    await tools.client.close().catch(() => {});
+  }
+  const { memory, cart, tokens, error } = outcome;
+  await query(record, [userId, 'assistant', memory]);
+  const result = {
+    order_id: memory.order,
+    reply: memory.text,
+    review: publicReview(memory, req.sessionId),
+    cart,
+    events: tools.events,
+    usage: { total_tokens: tokens },
+    error,
+  };
+  if (!stream) return res.json(result);
+  for (const part of memory.text.match(/[^\n]+\n?|\n/g) ?? []) emit({ type: 'text', text: part });
+  emit({ type: 'done', ...result });
+  res.end();
+}

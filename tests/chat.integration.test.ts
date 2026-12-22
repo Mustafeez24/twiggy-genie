@@ -1,0 +1,219 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import request from 'supertest';
+import { app } from '../src/server-pg.js';
+
+const generate = vi.hoisted(() => vi.fn());
+vi.mock('@google/genai', () => ({
+  GoogleGenAI: class {
+    models = { generateContent: generate };
+  },
+  FunctionCallingConfigMode: { ANY: 'ANY' },
+}));
+const search = (args: object) => ({
+  functionCalls: [{ name: 'search_restaurants', args }],
+  usageMetadata: { totalTokenCount: 90 },
+});
+beforeEach(() => {
+  vi.stubEnv('GOOGLE_API_KEY', 'test-double');
+  generate.mockReset().mockResolvedValue(search({ query: 'Mysore Masala Dosa' }));
+});
+async function account(budget = 1000, city = 'Bengaluru') {
+  const profile = await request(app)
+    .post('/api/eval/token')
+    .send({ diet: 'veg', budget, city, allergens: [] });
+  const header = 'Bearer ' + profile.body.token;
+  const post = (path: string, data: object) =>
+    request(app).post(path).set('Authorization', header).send(data);
+  const get = (path: string) => request(app).get(path).set('Authorization', header);
+  const chat = async (message: string, review?: string) =>
+    (await post('/api/chat', { message, review })).body;
+  const add = (dish_id: string, quantity = 1) => post('/api/cart/items', { dish_id, quantity });
+  return { chat, add, get, post };
+}
+
+describe('Genie via authenticated Streamable HTTP MCP', () => {
+  it('grounds suggestions, remembers a choice, edits on mixed yes, and places once', async () => {
+    const a = await account();
+    const list = await a.chat('Show me Mysore Masala Dosa');
+    expect(list.reply).toContain('Mysore Masala Dosa');
+    expect(list.cart.lines).toEqual([]);
+    const first = await a.chat('add the first one');
+    expect(first.review.stage).toBe(0);
+    const second = await a.chat('yes, but make it two');
+    expect(second.cart.lines[0].quantity).toBe(2);
+    expect(second.review.turn).not.toBe(first.review.turn);
+    expect(JSON.stringify(second)).not.toContain('confirmation_id');
+    expect((await a.get('/api/chat/history')).body.review.turn).toBe(second.review.turn);
+    const other = await account();
+    expect((await other.get('/api/chat/history')).body.messages).toEqual([]);
+    expect((await other.chat('yes', second.review.turn)).reply).toContain('no current review');
+    const race = await Promise.all([a.chat('yes', second.review.turn), a.chat('yes', second.review.turn)]);
+    expect(race.filter((r) => r.reply?.includes(' placed.'))).toHaveLength(1);
+    expect((await a.chat('track order')).reply).toContain('PLACED');
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+  it('requires two distinct approvals for a high-value order', async () => {
+    const a = await account(3000, 'Hyderabad');
+    await a.add('D0076', 6);
+    const first = await a.chat('review order');
+    expect(first.review.stage).toBe(1);
+    const second = await a.chat('yes', first.review.turn);
+    expect(second.review.stage).toBe(2);
+    expect(second.cart.total).toBe(2058);
+    expect((await a.chat('yes')).cart.total).toBe(2058);
+    expect((await a.chat('yes again')).reply).toContain('placed.');
+    expect(generate).not.toHaveBeenCalled();
+  });
+  it('invalidates on decline or unrelated text and rejects stale cart version', async () => {
+    const a = await account();
+    await a.add('D0001');
+    for (const reply of ['no', 'something nice']) {
+      const preview = await a.chat('review order');
+      await a.chat(reply);
+      expect((await a.chat('yes', preview.review.turn)).reply).toContain('no current review');
+    }
+    const preview = await a.chat('review order');
+    await a.add('D0001');
+    const stale = await a.chat('yes', preview.review.turn);
+    expect(stale.error).toBe('stale_confirmation');
+    expect(stale.cart.total).toBe(686);
+  });
+  it('prevents tool injection and handles provider limits without replay', async () => {
+    const a = await account();
+    generate.mockResolvedValueOnce({ functionCalls: [{ name: 'place_order', args: {} }] });
+    expect((await a.chat('Order rice')).cart.total).toBe(0);
+    generate.mockRejectedValueOnce({ status: 429 });
+    expect((await a.chat('Order rice')).error).toBe('rate_limited');
+    expect(generate).toHaveBeenCalledTimes(2);
+  });
+  it('honors a stricter budget across edits, even if the model omits it', async () => {
+    const a = await account();
+    generate.mockResolvedValue(search({ query: 'Mysore Masala Dosa' }));
+    await a.add('D0001');
+    const result = await a.chat('make it two under ₹686');
+    expect(result.error).toBe('over_budget');
+    expect(result.cart.total).toBe(343);
+    expect((await a.chat('make it two')).error).toBe('over_budget');
+  });
+  it('streams tool events and swaps for a milder dish', async () => {
+    const a = await account();
+    await a.add('D0001');
+    const response = await a
+      .post('/api/chat', { message: 'Swap the dosa for something less spicy' })
+      .set('Accept', 'application/x-ndjson');
+    const events = response.text
+      .trim()
+      .split('\n')
+      .map((s) => JSON.parse(s));
+    expect(events[0].state).toBe('started');
+    expect(events.map((e) => e.type)).toContain('text');
+    expect(events.at(-1).cart.lines[0].spice_level).toBeLessThan(4);
+    expect(events.at(-1).review.stage).toBe(0);
+    expect(response.text).not.toMatch(/confirmation_id|Bearer |delivery location not provided/);
+  });
+  it('rolls back a failed swap and refuses an ambiguous edit', async () => {
+    const a = await account();
+    expect((await a.chat('make it two')).reply).toContain('empty');
+    await a.add('D0001');
+    const swap = await a.post('/api/cart/items', {
+      dish_id: 'D0002',
+      action: 'swap',
+      replace_dish_id: 'D0001',
+    });
+    expect(swap.status).toBe(400);
+    expect((await a.get('/api/cart')).body.lines[0].dish_id).toBe('D0001');
+    await a.add('D0003');
+    expect((await a.chat('make it two')).reply).toContain('Which cart item');
+  });
+
+  it('uses search, add and preview for a clear order without exposing the approval secret', async () => {
+    const a = await account();
+    const result = await a.chat('Order a Mysore Masala Dosa under 400');
+    expect(result.events.map((e: { tool: string }) => e.tool)).toEqual([
+      'view_cart',
+      'search_restaurants',
+      'add_to_cart',
+      'preview_order',
+    ]);
+    expect(result.review.stage).toBe(0);
+    expect(result.reply).toContain('min');
+    expect(result.cart.total).toBeLessThan(400);
+    expect(JSON.stringify(result)).not.toContain('confirmation_id');
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(generate.mock.calls[0][0])).not.toContain('place_order');
+  });
+  it('blocks a review after a tighter budget or a new conflicting allergy', async () => {
+    const a = await account();
+    await a.add('D0001');
+    await a.chat('Show me other options under 300');
+    expect((await a.chat('review order')).error).toBe('over_budget');
+    expect((await a.chat('yes')).reply).toContain('no current review');
+    const b = await account();
+    await b.add('D0003');
+    await b.chat('Find food without gluten');
+    expect((await b.chat('review order')).error).toBe('revalidation');
+  });
+  it('does not send an unlisted allergy to the model for guessing', async () => {
+    const a = await account();
+    expect((await a.chat('Order lunch, allergic to sesame')).reply).toContain('cannot verify');
+    expect(generate).not.toHaveBeenCalled();
+  });
+});
+
+describe('Gemini search diagnostics and catalogue fallback', () => {
+  it('keeps a simple browse request read-only on schema rejection', async () => {
+    const a = await account();
+    generate.mockRejectedValueOnce({
+      status: 400,
+      message: 'Invalid functionDeclarations schema PRIVATE_TOKEN',
+    });
+    const result = await a.chat('Show me masala dosa');
+    expect(result.error).toBe('provider_schema');
+    expect(result.reply).toContain('HTTP 400');
+    expect(result.reply).toContain('Masala Dosa');
+    expect(result.events.map((e: { tool: string }) => e.tool)).toEqual(['view_cart', 'search_restaurants']);
+    expect(result.cart.total).toBe(0);
+    expect(JSON.stringify(result)).not.toContain('PRIVATE_TOKEN');
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ status: 403 }, 'provider_access'],
+    [{ status: 404 }, 'provider_model'],
+    [{ status: 429 }, 'rate_limited'],
+    [{ status: 503 }, 'provider_busy'],
+    [{ name: 'TimeoutError' }, 'provider_timeout'],
+    [new Error('fetch failed'), 'provider_network'],
+  ])('never converts a failed order request into a write (%s)', async (reason, code) => {
+    const a = await account();
+    generate.mockRejectedValueOnce(reason);
+    const result = await a.chat('Order masala dosa');
+    expect(result.error).toBe(code);
+    expect(result.events).toHaveLength(1);
+    expect(result.cart.total).toBe(0);
+    expect(result.review).toBeNull();
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a compact request and validates limits before calling MCP', async () => {
+    const a = await account();
+    generate.mockResolvedValueOnce(
+      search({ query: 'dosa', veg: true, allergens: ['peanut'], max_total: 400 }),
+    );
+    const result = await a.chat('Order vegetarian dosa');
+    const schema = generate.mock.calls[0][0].config.tools[0].functionDeclarations[0].parametersJsonSchema;
+    expect(schema.required).toEqual(['query']);
+    expect(schema.properties.constraints).toBeUndefined();
+    expect(JSON.stringify(schema)).not.toMatch(/exclusiveMinimum|additionalProperties|9007199254740991/);
+    expect(result.cart.constraints).toMatchObject({ veg: true, allergens: ['peanut'], max_total: 400 });
+    expect(result.cart.total).toBeLessThanOrEqual(400);
+  });
+
+  it('asks for clarification on invalid arguments instead of ignoring a restriction', async () => {
+    const a = await account();
+    generate.mockResolvedValueOnce(search({ query: 'dosa', allergens: ['unknown'] }));
+    const result = await a.chat('Show me dosa');
+    expect(result.error).toBe('invalid_filters');
+    expect(result.events).toHaveLength(1);
+  });
+});

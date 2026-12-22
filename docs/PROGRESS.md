@@ -29,3 +29,27 @@
 - Still not run: live Gemini, browser checks, real eval, public deployment.
 
 Next action: finish frontend preview confirmation, chat persistence/consent and order SSE/simulator. Suggested commit: `feat: migrate Twiggy Genie commerce to Neon PostgreSQL`.
+
+## 22 December — chat and approval milestone
+
+The local Gemini search diagnostic passed on the developer's machine. The new controller uses an SDK client over HTTP, validates provider arguments and stores user-scoped history. The model never receives approval tools. A separate server check handles a current review and binds it to the login session. The second stage needs its own human action. Cart edits run in one transaction.
+
+Verified against disposable PostgreSQL 18.7 with simulated Gemini responses. Typecheck and build passed, 17 tests passed and one original SQLite import check was skipped. The eight-tool SDK smoke test and restart persistence passed. A Chromium check at 1280 and 390 pixels covered recommendations, selection, reload, decline, review and simulated confirmation. The external browser harness is separate from the repository test runner.
+
+Next, verify the updated planner with real Gemini, add the order simulator and live status updates, then evaluate at least 25 organizer intents. No competition results or deployment are claimed.
+
+Suggested commit — feat: add consent-controlled Genie chat and transactional MCP cart edits
+
+## 22 December — Gemini search diagnostics
+
+The separate connectivity check passed, while the first live website search returned a generic provider error. The original HTTP status was unavailable. Simplified the tool declaration, kept server-side argument validation, added safe diagnostics and allowed read-only catalogue lookup on simple browse requests during provider failures. Verified against local PostgreSQL with simulated provider responses. The test run passed 26 cases and skipped one optional legacy import check. Chromium exercised the success path and a simulated HTTP 400 response. The updated Gemini request still needs a live check.
+
+## 22 December — order simulator and live tracking
+
+The developer verified the ₹272 checkout after Gemini returned HTTP 503 and the catalogue fallback returned results. The budget rejection preserved the cart, a stale yes failed, decline left the cart intact, and fresh consent placed one simulated order.
+
+Codex implemented the accelerated simulator, authenticated event stream, in-chat timeline and owner-scoped cancellation. The first integration run exposed a timestamp serialization error with MCP structured content. Converting dates to ISO strings fixed the failure.
+
+Local PostgreSQL checks passed 31 tests with one optional legacy-import test skipped. The browser harness used simulated provider replies. Desktop Chromium observed the real 15-second acceptance, reconnected after a server restart and restored all five timestamps on reload. The harness advanced only its own test order clock for the later stages. Mobile Chromium verified cancellation and refresh. The external harness is separate from the repository test suite. Public hosting, live model reliability and measured intent evaluations still need verification.
+
+Suggested commit — feat: simulate order progress and stream private tracking updates
