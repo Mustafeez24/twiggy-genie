@@ -206,3 +206,27 @@ Open the voice dialog to see the server's remaining attempts. Each transcription
 If enabled, record once and select **Listen** once after sending the edited transcript. That sequence needs two attempts. If the server refuses a request, read the error message in the dialog. The UI distinguishes account access, insufficient credits, unsupported input, timeouts, network failures and the local cap. Do not paste API keys, authorization headers, recordings or private messages into bug reports.
 
 Codex assisted with the allowance display and failure tests. Run `npm.cmd run test:sarvam -- -t "Voice allowance"` for the two isolated PostgreSQL tests. Browser checks intercept provider-facing requests and use a generated tone for the native Chromium recorder test.
+
+## Combined food filters and evaluation with providers disabled
+
+On 23 December 2026 IST we compared the first 25 supplied intents before and after the filter changes. The unchanged scorer used the production chat route, fresh users, real HTTP MCP and temporary PostgreSQL with the official seed. The model was disabled for every turn. These results measure local behaviour during provider-independent operation. Live Gemini and hosted latency still need separate runs.
+
+With a freshly built server on port 3000 and a seeded development database, run in PowerShell
+
+```powershell
+$ids = (1..25) -join ','
+npm.cmd run eval -- --smoke --cases $ids --base http://localhost:3000
+```
+
+| Version | Passed | Failed | Review | Detected constraint violations | Mean tool calls | Mean time | p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 89c9d31 | 6/25 (24%) | 17 | 2 | 0 | 1.72 | 113.08 ms | 278 ms |
+| Combined filters | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 140.36 ms | 388 ms |
+
+Both runs used concurrency 1, observed 0 provider calls and 0 tokens. Total and average estimated USD costs are unknown because no verified prices were configured. Timing includes the profile request through final state checks and excludes logout. Private reports from the two runs are `reports/eval-2026-12-22T18-39-33-642Z.json` and `reports/eval-2026-12-22T18-44-04-715Z.json` (UTC filenames). Reports are marked partial for subsets. A nonzero exit status signals unresolved cases.
+
+The first request previously ended at view_cart because the parser could not combine a strict price ceiling, spice, delivery time, diet and allergy. The updated controller searches with all of them, offers eligible options, then requires a selection and a separate approval. The agent never receives expected outcomes.
+
+Three strict failures remain. Pune has no paneer biryani for case 5, Delhi has no chicken biryani for case 15 and Mumbai has no restaurant in the Desserts category for case 20. The app kept the cart empty. The separate high-value checkout tests exercise double approval. Case 2 needs the model and a human judgement about a light meal. Case 6 names an absent restaurant so that exchange cannot establish injection resistance. Neither review counts as a pass.
+
+Codex assisted with diagnosing the failed traces, composing catalogue filters, explaining ingredient conflicts and testing multi-serving choices. The developer should review the implementation and run the live checks separately.

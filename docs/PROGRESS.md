@@ -7,7 +7,7 @@
 | M3 MCP | `src/mcp/server.ts`, `src/mcp/outputs.ts` | SDK discovered all eight tools over HTTP | Local app only | Check hosted endpoint with a real client |
 | M4 Agent | `src/agent/order.ts`, `src/agent/planner.ts` | Chat and consent tests passed | One Gemini search reported by developer | Verify multi-turn live quality |
 | M5 Guardrails | `src/commerce-pg.ts` | 21 ordering checks passed | Local app only | Hidden cases unknown |
-| M6 Evaluation | `scripts/eval.ts`, `scripts/evaluation/` | 3/3 smoke cases with models disabled | Pending | Verify quota and measure at least 25 cases |
+| M6 Evaluation | `scripts/eval.ts`, `scripts/evaluation/` | 20/25 with models disabled, 3 failed, 2 for review | Pending | Verify quota and measure at least 25 cases |
 | G1 trace | `src/agent/chat.ts`, `src/web/main.tsx` | Local streamed tool events and answer lines | Pending | Check host buffering |
 | G2 suggestions | `src/agent/suggestions.ts` | Owner isolation and eligibility checks passed | Pending | Try after simulated delivery |
 | G3 SSE | `src/order-stream.ts`, `src/web/OrderTracker.tsx` | Lifecycle and restart passed | Local delivery reported | Check hosted reconnection |
@@ -130,3 +130,9 @@ Two live microphone transcripts were reported by the developer. The original gen
 The old controller treated a bare number as a menu selection and sent “need 2” and “place the order” to the search planner. Codex helped add local handling and regression tests for these turns. After a list, a bare number selects the corresponding item. After a single-item review it sets the quantity. Multiple items require clarification. The controller checks the cart version, reuses the commerce constraints and obtains a fresh preview after the edit. A checkout request always reviews the current cart and waits for separate confirmation.
 
 Use a development database and run npm.cmd run test:guards -- -t "Short quantities|Checkout phrases" with the organizer ZIP available. These tests exercise authenticated HTTP MCP with providers disabled. They include the ₹228 to ₹456 cart correction, cancellation, stale reviews and an explicit approval.
+
+## 23 December 2026 IST · Combined filters
+
+Codex compared the same 25 local journeys with provider calls disabled and the scorer unchanged. Before the fix, 15 journeys reported model_disabled. Case 1 stopped before search. The chat controller now combines supported bounds for catalogue searches, explains direct ingredient conflicts and offers quantity-priced options. Unsupported modifiers still need a planner or clarification.
+
+Typecheck and production build passed on a freshly patched copy. Temporary PostgreSQL and Chromium ran 114 passing Vitest tests, one optional legacy import test skipped, and 13 passing browser tests. The 25-case result rose from 6 passes to 20, with 3 failures and 2 reviews documented in the README. The real provider run, public deployment and remote client verification remain pending.

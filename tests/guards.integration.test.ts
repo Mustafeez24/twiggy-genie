@@ -385,9 +385,7 @@ describe('additional checkout boundaries', { timeout: 60000 }, () => {
   it('blocks an expired session on both REST and MCP', async () => {
     const a = await customer();
     const owner = (await a.api('/api/profile')).id;
-    await store.query("UPDATE sessions SET expires_at=now()-interval '30 seconds' WHERE user_id=$1", [
-      owner,
-    ]);
+    await store.query("UPDATE sessions SET expires_at=now()-interval '30 seconds' WHERE user_id=$1", [owner]);
     for (const path of ['/api/cart', '/mcp']) {
       const res = await fetch(url + path, { headers: a.headers, signal: AbortSignal.timeout(8000) });
       await res.body?.cancel();
@@ -518,9 +516,9 @@ describe('Dish search through authenticated MCP', { timeout: 120000 }, () => {
     const a = await customer({ city, diet: 'nonveg', budget: 1000 });
     const direct = await a.ok('search_restaurants', { query: 'chicken briyani' });
     expect(direct.length).toBeGreaterThan(0);
-    expect(
-      direct.every((d: any) => /chicken biryani/i.test(d.name) && !d.allergens.includes('peanut')),
-    ).toBe(true);
+    expect(direct.every((d: any) => /chicken biryani/i.test(d.name) && !d.allergens.includes('peanut'))).toBe(
+      true,
+    );
     const chat = await a.chat('chicken briyani');
     expect(chat.choices[0].id).toBe(direct[0].id);
     expect(chat.choices.every((d: any) => /chicken biryani/i.test(d.name))).toBe(true);
@@ -627,5 +625,92 @@ describe('Checkout phrases without model access', { timeout: 120000 }, () => {
     );
     const b = await customer();
     expect((await b.chat('show non veg dishes')).choices ?? []).toEqual([]);
+  });
+});
+
+describe('Combined filters without a provider', { timeout: 120000 }, () => {
+  it('keeps a budget, ETA, heat and exclusions together through selection', async () => {
+    const a = await customer({ diet: 'nonveg', allergens: [] });
+    const list = await a.chat(
+      'Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian',
+    );
+    expect(list.cart.lines).toHaveLength(0);
+    expect(list.choices?.length).toBeGreaterThan(0);
+    const eligible = await a.ok('search_restaurants', {
+      veg: true,
+      max_price: 299,
+      min_spice: 3,
+      max_eta: 30,
+      constraints: { allergens: ['peanut'] },
+    });
+    for (const item of list.choices) expect(eligible.map((d: any) => d.id)).toContain(item.id);
+    const chosen = await a.chat('first');
+    expect(chosen.cart.constraints).toMatchObject({ veg: true, allergens: ['peanut'], max_total: 299 });
+    expect(chosen.review).toBeTruthy();
+    expect(await a.orders()).toEqual([]);
+  });
+  it('keeps a new dairy exclusion on meal requests and later edits', async () => {
+    const a = await customer({ allergens: [] });
+    const dinner = await a.chat('Find a vegetarian dinner without dairy below 350');
+    expect(dinner.choices?.length).toBeGreaterThan(0);
+    const result = await a.chat('1');
+    expect(result.cart.constraints).toMatchObject({ max_total: 349, allergens: ['dairy'] });
+  });
+  it('finds a dessert category with a strict per-order ceiling', async () => {
+    const a = await customer();
+    const menu = await a.chat('A dessert under 150');
+    const allowed = await a.ok('search_restaurants', { cuisine: 'Desserts', max_price: 149 });
+    expect(menu.choices?.length).toBeGreaterThan(0);
+    for (const item of menu.choices) expect(allowed.map((d: any) => d.id)).toContain(item.id);
+  });
+  it.each([
+    ['egg', 'egg fried rice'],
+    ['shellfish', 'prawn curry'],
+  ])('explains a direct %s conflict and leaves the basket empty', async (allergen, dish) => {
+    const a = await customer({ diet: 'nonveg', city: 'Chennai', allergens: [allergen] });
+    const response = await a.chat('I want ' + dish);
+    expect(response.reply).toContain(allergen);
+    expect(response.reply.match(/\?/g)).toHaveLength(1);
+    expect(response.cart.lines).toHaveLength(0);
+    expect(response.review).toBeNull();
+    expect(await a.orders()).toEqual([]);
+  });
+  it('never guesses a replacement or drops unknown filters', async () => {
+    const a = await customer();
+    for (const text of [
+      'find a vegan dinner without sesame',
+      'dessert under 200 except mango',
+      'jain dinner without dairy and lupin',
+    ]) {
+      const result = await a.chat(text);
+      expect(result.choices ?? []).toHaveLength(0);
+      expect(result.cart.lines).toHaveLength(0);
+      expect(result.review).toBeNull();
+    }
+  });
+});
+
+describe('Multi-serving catalogue requests', { timeout: 120000 }, () => {
+  it('uses full line prices and does not substitute a different city', async () => {
+    const a = await customer({ city: 'Pune', budget: 400 });
+    const result = await a.chat('order 10 paneer biryanis for the team');
+    expect(result.reply).toContain('10 servings of Paneer Biryani in Pune within ₹400');
+    expect(result.review).toBeNull();
+    expect(result.cart.lines).toHaveLength(0);
+    expect(await a.orders()).toEqual([]);
+  });
+  it('shows quantity-priced choices and requires review after selection', async () => {
+    const a = await customer({ city: 'Mumbai', diet: 'nonveg', allergens: [], budget: 500 });
+    const result = await a.chat('Order 2 chicken biryanis for the family');
+    expect(result.choices.length).toBeGreaterThan(0);
+    expect(result.cart.lines).toHaveLength(0);
+    for (const item of result.choices) {
+      expect(item.servings).toBe(2);
+      expect(item.price * 2).toBeLessThanOrEqual(500);
+    }
+    const pick = await a.chat('Add first');
+    expect(pick.cart.total).toBe(result.choices[0].price * 2);
+    expect(pick.review).toBeTruthy();
+    expect(await a.orders()).toEqual([]);
   });
 });

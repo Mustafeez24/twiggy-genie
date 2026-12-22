@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tighten, type Limits } from '../rules.js';
 import {
   explicitLimits,
+  filteredBrowse,
   Guidance,
   planSearch,
   quickSearch,
@@ -49,7 +50,7 @@ export type Memory = {
   limits?: Limits;
   order?: string;
 };
-type User = { diet: string; city: string; budget: number; session: string };
+type User = { allergens: string[]; diet: string; city: string; budget: number; session: string };
 type Input = {
   message: string;
   review?: string;
@@ -330,10 +331,44 @@ export async function runTurn(input: Input) {
     let notice = '';
     let usedBackup = false;
     let f: Search;
+    // Preserve the normal planner for specific single-dish add commands.
+    const combined = !swap && !parsed && !venue ? filteredBrowse(message) : undefined;
+    const filtered = wantsItem && combined?.query ? undefined : combined;
+    // A multi-serving request can have several matching portion sizes.
+    // Offer only matching, affordable choices until the user picks one.
+    const portionRequest =
+      wantsItem && !swap && !venue && count > 1
+        ? /^order \d+ (.+?)(?: for (?:the )?(?:office|team|group|family))?[.!]?$/.exec(s)
+        : null;
+    const groupSearch = portionRequest ? quickSearch(portionRequest[1]) : undefined;
+    const groupDish = groupSearch?.query ? groupSearch : undefined;
+    // A named ingredient that is explicitly excluded deserves an explanation.
+    // MCP still enforces every label on search, cart mutations and checkout.
+    const subject = s.replace(/^(?:please )?(?:order|add|bring me|get me|i want)\s+(?:\d+\s+)?/, '');
+    const namedDish = combined?.query ?? groupDish?.query ?? quickSearch(subject)?.query;
+    const exclusions = tighten(limits, { allergens: user.allergens }).allergens ?? [];
+    if (namedDish && !swap && !venue && !related) {
+      const conflict = [
+        { name: 'egg', pattern: /\beggs?\b/ },
+        { name: 'shellfish', pattern: /\b(?:prawns?|shrimp|crab|lobster)\b/ },
+        { name: 'dairy', pattern: /\b(?:paneer|milk|butter)\b/ },
+      ].find((item) => exclusions.includes(item.name) && item.pattern.test(namedDish));
+      if (conflict)
+        return {
+          text:
+            'I can’t offer ' +
+            namedDish +
+            ' because you avoid ' +
+            conflict.name +
+            '. Which other dish would you like me to check?',
+        };
+    }
     const direct = !wantsItem && !swap ? (parsed?.filters ?? quickSearch(message)) : undefined;
     if (related) f = related.filters;
     else if (timed || usual) f = {};
     else if (venueOnly && venue) f = { query: venue };
+    else if (groupDish) f = groupDish;
+    else if (filtered) f = filtered;
     else if (direct) f = direct;
     else if (source && milder) {
       if (source.spice_level === 0)
@@ -401,9 +436,7 @@ export async function runTurn(input: Input) {
         ...extra,
         ...f,
         constraints: limits,
-        ...(cart.restaurant_id && (wantsItem || usual || timed)
-          ? { restaurant_id: cart.restaurant_id }
-          : {}),
+        ...(cart.restaurant_id && (wantsItem || usual || timed) ? { restaurant_id: cart.restaurant_id } : {}),
         ...(eta ? { max_eta: Math.min(Number(eta[1]), f.max_eta ?? Infinity) } : {}),
         max_price: Math.max(0, Math.min(f.max_price ?? Infinity, Math.floor(available / count))),
       });
@@ -467,6 +500,7 @@ export async function runTurn(input: Input) {
           text:
             notice +
             'I couldn’t find ' +
+            (count > 1 ? count + ' servings of ' : '') +
             display +
             ' in ' +
             user.city +
@@ -495,9 +529,11 @@ export async function runTurn(input: Input) {
           user.city +
           ' within ₹' +
           cap +
-          ' and your current filters. Would you like a different dish?',
+          (limits.allergens?.length
+            ? ' with your ingredient restrictions. Which other dish should I check?'
+            : ' and your current filters. Would you like a different dish?'),
       };
-    if (wantsItem && !venueOnly && !usedBackup && !usual)
+    if (wantsItem && !venueOnly && !usedBackup && !usual && !filtered && !groupDish)
       return edit(swap ? 'swap' : 'add', options[0].id, count, source?.dish_id);
     return {
       choices: options.map((d) => ({ ...d, servings: count })),

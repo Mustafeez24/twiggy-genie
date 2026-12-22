@@ -112,7 +112,7 @@ export async function chat(req: any, res: Response) {
       },
       message: redact(message.replaceAll(p.address, '[address]')),
       review: body.data.review,
-      user: { city: p.city, diet: p.diet, budget: p.budget, session: req.sessionId },
+      user: { city: p.city, diet: p.diet, allergens: p.allergens, budget: p.budget, session: req.sessionId },
       tools,
       emit,
     });

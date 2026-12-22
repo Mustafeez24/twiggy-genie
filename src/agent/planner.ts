@@ -407,14 +407,17 @@ export function quickSearch(raw: string): Search | undefined {
     .replace(/^what (?:do )?you have(?: in| for)? /, '')
     .replace(/ (?:food|dishes|options|cuisine)$/, '');
   const cuisine =
-    /^(?:(non[ -]?veg(?:etarian)?|veg(?:etarian)?) )?(chinese|south indian|north indian|desserts|street food|seafood|healthy)$/.exec(
+    /^(?:(non[ -]?veg(?:etarian)?|veg(?:etarian)?) )?(chinese|south indian|north indian|desserts?|street food|seafood|healthy)$/.exec(
       category,
     );
   if (cuisine)
-    return { cuisine: cuisine[2], ...(cuisine[1] ? { veg: !cuisine[1].startsWith('non') } : {}) };
+    return {
+      cuisine: cuisine[2] === 'dessert' ? 'desserts' : cuisine[2],
+      ...(cuisine[1] ? { veg: !cuisine[1].startsWith('non') } : {}),
+    };
   if (/^non[ -]?veg(?:etarian)?$/.test(category)) return { veg: false };
   const match = words.match(
-    /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:hyderabadi )?(?:paneer |chicken |mutton |egg )?(?:dum )?biryani|(?:chicken |paneer )?malai tikka|(?:butter |chettinad |kung pao )?chicken|chicken kathi roll|paneer|rice|(?:egg |schezwan )?fried rice|(?:lemon |jeera )rice|rasmalai|masala dosa|dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|pizza|burger|idli|noodles|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,
+    /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:hyderabadi )?(?:paneer |chicken |mutton |egg )?(?:dum )?biryani|(?:chicken |paneer )?malai tikka|(?:butter |chettinad |kung pao )?chicken|chicken kathi roll|paneer|rice|(?:prawn|shrimp|chicken|fish) curry|(?:egg |schezwan )?fried rice|(?:lemon |jeera )rice|rasmalai|masala dosa|dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|pizza|burger|idli|noodles|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,
   );
   if (!match) return;
   const [, spice, diet, dish, price, eta] = match;
@@ -426,4 +429,48 @@ export function quickSearch(raw: string): Search | undefined {
     ...(spice === 'spicy' ? { min_spice: 3 } : spice === 'mild' ? { max_spice: 2 } : {}),
     ...(eta ? { max_eta: Number(eta) } : {}),
   };
+}
+
+// Combine supported modifiers only when every remaining word describes a known
+// dish, meal or cuisine. Return options for selection, even for "order ...".
+export function filteredBrowse(raw: string): Search | undefined {
+  const text = normalizeFood(raw)
+    .replace(/(\d),(?=\d{3})/g, '$1')
+    .replace(/[.!?]+$/, '');
+  const constraints = explicitLimits(text);
+  let eta: number | undefined;
+  let invalid = false;
+  const subject = text
+    .replace(
+      /^(?:please )?(?:order|add|bring me|get me|i want|find(?: me)?|show(?: me)?|suggest|recommend)\s+/,
+      '',
+    )
+    .replace(/^(?:an? |some )/, '')
+    .replace(
+      /\b(?:that )?(?:arrives? |delivered )?(?:in|within) (\d{1,3}) (?:min|mins|minutes)\b/g,
+      (_, value) => {
+        if (!Number(value) || eta != null) invalid = true;
+        eta = Number(value);
+        return ' ';
+      },
+    )
+    .replace(
+      /\b(?:under|below|less than|within|up to|at most) *(?:₹|rs\.?|inr)? *\d{1,6}(?: rupees)?\b/g,
+      (price) => (explicitLimits(price).max_total != null ? ' ' : price),
+    )
+    .replace(
+      /\b(?:(?:i am |i['’]m )?(?:allergic to|allergy to|without|no|avoid|exclude) (?:any )?(?:tree[ -]nuts?|[a-z]+)|(?:tree[ -]nuts?|[a-z]+)[ -]free)\b/g,
+      (clause) => (explicitLimits(clause).allergens?.length ? ' ' : clause),
+    )
+    .replace(/\b(?:i am |i['’]m )(?:vegetarian|veg|jain)\b/g, ' ')
+    .replace(/\bsomething (spicy|mild)\b/, '$1 food')
+    .replace(/\b(?:breakfast|lunch|dinner|supper)\b/g, 'meal')
+    .replace(/[,\s]+/g, ' ')
+    .trim();
+  if (invalid) return;
+  const constrained = eta != null || constraints.max_total != null || constraints.allergens?.length;
+  if (!constrained) return;
+  const search = /^(?:food|meal|something)$/.test(subject) ? {} : quickSearch(subject);
+  if (!search) return;
+  return filters.safeParse({ ...search, constraints, ...(eta != null ? { max_eta: eta } : {}) }).data;
 }
