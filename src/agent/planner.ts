@@ -129,22 +129,17 @@ function providerFailure(error: unknown, elapsed: number): Guidance {
   // Inspect only for classification. Provider messages may contain credentials or customer data.
   const details = typeof e?.message === 'string' ? e.message : '';
   let code = 'provider_unavailable';
-  let text = 'Gemini could not complete this search.';
   if (status === 429) {
     code = 'rate_limited';
-    text = 'Gemini reached a rate or quota limit. Try again later.';
   } else if (status === 401 || status === 403 || /API_KEY_INVALID|API key not valid/i.test(details)) {
     code = 'provider_access';
-    text = 'Gemini denied access. Check the project and API key settings.';
   } else if (status === 400) {
     const schema = /function.?declaration|parametersJsonSchema|schema|too many states|too complex/i.test(
       details,
     );
     code = schema ? 'provider_schema' : 'provider_request';
-    text = schema ? 'Gemini rejected the tool definition.' : 'Gemini rejected the request.';
   } else if (status === 404) {
     code = 'provider_model';
-    text = 'Gemini could not find the configured model or endpoint.';
   } else if (
     status === 408 ||
     status === 504 ||
@@ -154,24 +149,24 @@ function providerFailure(error: unknown, elapsed: number): Guidance {
     e?.cause?.code === 'UND_ERR_CONNECT_TIMEOUT'
   ) {
     code = 'provider_timeout';
-    text = 'Gemini timed out.';
   } else if (status >= 500) {
     code = 'provider_busy';
-    text = 'Gemini is temporarily unavailable.';
   } else if (/fetch failed|network|ENOTFOUND|ECONNRESET/i.test(details)) {
     code = 'provider_network';
-    text = 'The server could not connect to Gemini.';
   }
   const label = code + (status ? ' HTTP ' + status : '');
   console.warn('[genie] ' + label + ' (' + elapsed + ' ms)');
-  return new Guidance(text + ' [' + label + ']', code);
+  return new Guidance(
+    'I couldn’t interpret that request right now. Try a dish name or one of the search buttons. Your cart is unchanged.',
+    code,
+  );
 }
 
 export async function planSearch(input: PlannerInput): Promise<Search> {
   const apiKey = process.env.GOOGLE_API_KEY?.trim();
   if (!apiKey)
     throw new Guidance(
-      'Search needs a server-side Gemini key. Your cart is still available.',
+      'Try a dish name or a search button. Your cart is unchanged.',
       'provider_not_configured',
     );
   const start = Date.now();
@@ -255,4 +250,30 @@ export async function planSearch(input: PlannerInput): Promise<Search> {
     if (error instanceof Guidance) throw error;
     throw providerFailure(error, Date.now() - start);
   }
+}
+
+// Only complete, unambiguous browse requests qualify. Unknown modifiers go to the planner.
+export function quickSearch(raw: string): Search | undefined {
+  const words = raw
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[.!?]+$/, '')
+    .replace(/^(?:please )?(?:i )?(?:need|show(?: me)?|search(?: for)?|find(?: me)?|looking for) /, '')
+    .replace(/^(?:some |a |an )/, '')
+    .replace(/ please$/, '')
+    .replace(/\b(?:briyani|biriyani|biryani|biryaani|biryanee|birani)\b/g, 'biryani');
+  const match = words.match(
+    /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:dum |paneer |chicken |mutton |egg )?biryani|masala dosa|dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|pizza|burger|idli|noodles|fried rice|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,
+  );
+  if (!match) return;
+  const [, spice, diet, dish, price, eta] = match;
+  const broad = ['food', 'meal', 'something'].includes(dish);
+  if (broad && !spice && !diet && !price && !eta) return;
+  if (eta && !Number(eta)) return;
+  return {
+    ...(broad ? {} : { query: dish }),
+    ...(spice === 'spicy' ? { min_spice: 3 } : spice === 'mild' ? { max_spice: 2 } : {}),
+    ...(eta ? { max_eta: Number(eta) } : {}),
+  };
 }

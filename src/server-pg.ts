@@ -8,17 +8,25 @@ import { z } from 'zod';
 import { pool, query, transaction } from './db.js';
 import * as commerce from './commerce-pg.js';
 import { handleMcp } from './mcp/server.js';
-import { chat, history } from './agent/chat.js';
+import { cities } from './preferences.js';
+import { chat, history, resetChat, invalidateReview } from './agent/chat.js';
+import { transcript } from './agent/archive.js';
 import { streamOrder } from './order-stream.js';
 const app = express();
 app.use(express.json({ limit: '64kb' }));
-const secret = process.env.JWT_SECRET ?? 'local-dev-only-change-this-secret';
+const configuredSecret = process.env.JWT_SECRET?.trim();
+if (
+  (!configuredSecret || configuredSecret === 'replace-with-a-long-random-secret') &&
+  process.env.NODE_ENV !== 'test'
+)
+  throw new Error('Set JWT_SECRET privately before starting the server.');
+const secret = configuredSecret || randomUUID();
 const ttl = 12 * 60 * 60;
-async function issueToken(userId: string) {
+async function issueToken(userId: string, lifetime = ttl) {
   const jti = randomUUID(),
-    expires = new Date(Date.now() + ttl * 1000);
+    expires = new Date(Date.now() + lifetime * 1000);
   await query('INSERT INTO sessions(id,user_id,expires_at) VALUES($1,$2,$3)', [jti, userId, expires]);
-  return jwt.sign({ sub: userId, jti }, secret, { expiresIn: ttl });
+  return jwt.sign({ sub: userId, jti }, secret, { expiresIn: lifetime });
 }
 async function auth(req: any, res: any, next: any) {
   try {
@@ -66,7 +74,39 @@ app.get('/api/ready', async (_req, res) => {
     res.status(503).json({ ok: false });
   }
 });
-app.post('/api/eval/token', async (req, res) => {
+// Only the browser demo gets a one-day return cookie. Evaluator tokens stay independent.
+const daySeconds = 24 * 60 * 60;
+const demoCookie = 'twiggy_demo_v1';
+const cookieOptions = {
+  path: '/api/demo',
+  httpOnly: true,
+  sameSite: 'strict' as const,
+  secure: process.env.PUBLIC_BASE_URL?.startsWith('https://') === true,
+};
+app.post(
+  '/api/demo/resume',
+  (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (req.get('X-Twiggy-Demo') !== '1') return res.sendStatus(403);
+    const token = req.headers.cookie
+      ?.split(';')
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(demoCookie + '='))
+      ?.slice(demoCookie.length + 1);
+    if (!token) return res.sendStatus(204);
+    req.headers.authorization = 'Bearer ' + token;
+    next();
+  },
+  auth,
+  async (req: any, res) => {
+    const p = await commerce.profile(req.userId);
+    if (!('demo' in p && p.demo)) return res.sendStatus(403);
+    res.json({ token: req.headers.authorization.slice(7) });
+  },
+);
+app.post(['/api/eval/token', '/api/demo/start'], async (req, res) => {
+  const demo = req.path === '/api/demo/start';
+  if (demo && req.get('X-Twiggy-Demo') !== '1') return res.sendStatus(403);
   const shape = z
     .object({
       diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']),
@@ -79,7 +119,9 @@ app.post('/api/eval/token', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_profile' });
   try {
     const userId = await commerce.newUser(parsed.data);
-    res.status(200).json({ token: await issueToken(userId) });
+    const token = await issueToken(userId, demo ? daySeconds : ttl);
+    if (demo) res.cookie(demoCookie, token, { ...cookieOptions, maxAge: daySeconds * 1000 });
+    res.set('Cache-Control', 'no-store').status(200).json({ token });
   } catch (e: any) {
     res.status(400).json({ error: 'invalid_profile', message: e.message });
   }
@@ -88,24 +130,35 @@ app.post('/api/auth/signup', async (req, res) => {
   try {
     const body = z
       .object({
-        email: z.string().email(),
-        password: z.string().min(10),
-        city: z.string(),
+        email: z.string().trim().email().max(254),
+        password: z
+          .string()
+          .min(10)
+          .refine((s) => !bcrypt.truncates(s)),
+        city: z.enum(cities),
         diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']),
         allergens: z.array(z.string()).default([]),
         budget: z.number().int().positive().default(500),
-        address: z.string().min(1),
+        address: z.string().trim().min(1).max(180),
       })
       .parse(req.body);
     const id = await commerce.newUser({ ...body, password_hash: await bcrypt.hash(body.password, 12) });
     res.status(201).json({ token: await issueToken(id), profile: await commerce.profile(id) });
   } catch (e: any) {
-    res.status(400).json({ error: 'signup_failed', message: e.message });
+    if (e.code === '23505')
+      return res
+        .status(409)
+        .json({ error: 'account_exists', message: 'This email already has an account. Sign in instead.' });
+    res
+      .status(400)
+      .json({ error: 'signup_failed', message: 'Check your email, password and delivery settings.' });
   }
 });
 app.post('/api/auth/login', async (req, res) => {
   try {
-    const body = z.object({ email: z.string().email(), password: z.string() }).parse(req.body),
+    const body = z
+        .object({ email: z.string().trim().email().max(254), password: z.string() })
+        .parse(req.body),
       r = await query('SELECT id,password_hash FROM users WHERE email=$1', [body.email]),
       u = r.rows[0];
     if (!u?.password_hash || !(await bcrypt.compare(body.password, u.password_hash)))
@@ -117,6 +170,7 @@ app.post('/api/auth/login', async (req, res) => {
 });
 app.post('/api/auth/logout', auth, async (req: any, res) => {
   await query('DELETE FROM sessions WHERE id=$1 AND user_id=$2', [req.sessionId, req.userId]);
+  res.clearCookie(demoCookie, cookieOptions);
   res.json({ ok: true });
 });
 app.get(
@@ -128,19 +182,20 @@ app.patch(
   '/api/profile',
   auth,
   route(async (req) => {
-    const old = await commerce.profile(req.userId),
-      body = z
-        .object({
-          city: z.string().optional(),
-          diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).optional(),
-          allergens: z.array(z.string()).optional(),
-          budget: z.number().int().positive().optional(),
-          address: z.string().min(1).optional(),
-          lat: z.number().min(-90).max(90).optional(),
-          lng: z.number().min(-180).max(180).optional(),
-        })
-        .parse(req.body);
+    const body = z
+      .object({
+        city: z.string().optional(),
+        diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).optional(),
+        allergens: z.array(z.string()).optional(),
+        budget: z.number().int().positive().optional(),
+        address: z.string().trim().min(1).max(180).optional(),
+        lat: z.number().min(-90).max(90).optional(),
+        lng: z.number().min(-180).max(180).optional(),
+      })
+      .parse(req.body);
     await transaction(async (c) => {
+      await c.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [req.userId]);
+      const old = await commerce.profile(req.userId, c);
       const city = body.city ?? old.city,
         loc = await c.query('SELECT avg(lat) lat,avg(lng) lng FROM restaurants WHERE city=$1', [city]);
       if (!loc.rows[0].lat)
@@ -153,8 +208,8 @@ app.patch(
       ]);
       await c.query('UPDATE addresses SET address=$1,lat=$2,lng=$3,updated_at=now() WHERE user_id=$4', [
         body.address ?? old.address,
-        body.lat ?? loc.rows[0].lat,
-        body.lng ?? loc.rows[0].lng,
+        body.lat ?? (city === old.city ? old.lat : loc.rows[0].lat),
+        body.lng ?? (city === old.city ? old.lng : loc.rows[0].lng),
         req.userId,
       ]);
       if (body.allergens)
@@ -162,9 +217,7 @@ app.patch(
           commerce.normalizeAllergens(body.allergens),
           req.userId,
         ]);
-      await c.query('UPDATE order_confirmations SET used=true WHERE user_id=$1 AND used=false', [
-        req.userId,
-      ]);
+      await invalidateReview(c, req.userId, false);
     });
     return commerce.profile(req.userId);
   }),
@@ -225,7 +278,21 @@ app.get(
 );
 app.get('/api/orders/:id/events', auth, streamOrder);
 app.get('/api/chat/history', auth, history);
+app.get(
+  '/api/chat/archives/:id',
+  auth,
+  (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  },
+  route((req) => transcript(req.userId, req.params.id)),
+);
 app.post('/api/chat', auth, chat);
+app.post(
+  '/api/chat/new',
+  auth,
+  route((req) => resetChat(req.userId)),
+);
 app.all('/mcp', async (req: any, res: any) => {
   try {
     const token = req.headers.authorization?.replace(/^Bearer /, '');

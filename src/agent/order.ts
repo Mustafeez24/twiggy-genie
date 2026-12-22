@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { tighten, type Limits } from '../rules.js';
-import { explicitLimits, Guidance, planSearch, quantity, type Search } from './planner.js';
+import { explicitLimits, Guidance, planSearch, quickSearch, quantity, type Search } from './planner.js';
 import type { Emit, Tools } from './tools.js';
 
 type Line = { dish_id: string; name: string; quantity: number; line_total: number; spice_level: number };
@@ -191,6 +191,13 @@ export async function runTurn(input: Input) {
         'I can help find food while respecting your saved limits. Which dish would you like?',
       );
     if (/^(?:do not|don’t|don't|cancel|never|no,)/.test(s)) return { text: 'I left your cart unchanged.' };
+    const lineEdit = /^set (d\d{4}) to (\d{1,2})$/.exec(s);
+    if (lineEdit) {
+      const id = lineEdit[1].toUpperCase();
+      if (!cart.lines.some((l) => l.dish_id === id))
+        throw new Guidance('This item is no longer in your cart.');
+      return edit('set', id, Number(lineEdit[2]));
+    }
     const qty = quantity(s);
     if (qty != null && (qty < 1 || qty > 20)) throw new Guidance('How many would you like, from 1 to 20?');
     if (/\b(?:make (?:it|them|that)|set (?:it )?to|quantity|change (?:it )?to)\b/.test(s) && qty != null)
@@ -202,12 +209,13 @@ export async function runTurn(input: Input) {
       return edit('remove', line.dish_id, 1);
     }
     const index = s.match(
-      /^(?:add|order|choose|take) (?:the )?(?:option )?(first|second|third|[123])(?: one)?[.!]?$/,
+      /^(?:please )?(?:(?:add|order|choose|take|select|pick) )?(?:the )?(?:option |#)?(first|second|third|1st|2nd|3rd|[123])(?: one| option)?(?: please)?[.!]?$/,
     );
     if (index) {
-      const n = Number(index[1]) || ['', 'first', 'second', 'third'].indexOf(index[1]);
+      const n = parseInt(index[1], 10) || ['', 'first', 'second', 'third'].indexOf(index[1]);
       const choice = last.choices?.[n - 1];
-      if (!choice) throw new Guidance('Which dish would you like to add?');
+      if (!choice)
+        throw new Guidance('I don’t have that option in the current list. Which dish should I look for?');
       return edit('add', choice.id, 1);
     }
     if (/^(?:something|anything)(?: (?:good|nice|tasty|delicious))?[.!]?$/.test(s))
@@ -232,7 +240,9 @@ export async function runTurn(input: Input) {
     if (!tools.names.has('search_restaurants')) throw new Guidance('Search is unavailable right now.');
     let notice = '';
     let f: Search;
-    if (source && milder) {
+    const direct = !wantsItem && !swap ? quickSearch(message) : undefined;
+    if (direct) f = direct;
+    else if (source && milder) {
       if (source.spice_level === 0)
         throw new Guidance('This is already at the mildest spice level. Which dish would you prefer?');
       f = { max_spice: source.spice_level - 1 };
@@ -250,9 +260,10 @@ export async function runTurn(input: Input) {
         });
       } catch (err) {
         // Only literal browsing can fall back. Never infer an edit or bypass an allergy clarification.
-        const literal = /^(?:show(?: me)?|find|search(?: for)?) ([a-z]+(?: [a-z]+){0,4})[.!?]?$/i.exec(
-          message,
-        )?.[1];
+        const literal =
+          /^(?:show(?: me)?|find|(?:i )?need|search(?: for)?) ([a-z]+(?: [a-z]+){0,4})[.!?]?$/i.exec(
+            message,
+          )?.[1];
         if (
           !(err instanceof Guidance) ||
           (!err.code.startsWith('provider_') && err.code !== 'rate_limited') ||
@@ -267,7 +278,7 @@ export async function runTurn(input: Input) {
           throw err;
         f = { query: literal };
         error = err.code;
-        notice = err.message + ' Using direct catalogue search.\n';
+        notice = 'Using direct catalogue search.\n';
       }
     }
     limits = tighten(limits, f.constraints ?? {}, { veg: f.veg === true });

@@ -1,8 +1,12 @@
+import { randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import { CommerceError } from '../commerce-pg.js';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { profile } from '../commerce-pg.js';
 import { query, transaction } from '../db.js';
 import { publicReview, runTurn, yes, type Memory } from './order.js';
+import { archives } from './archive.js';
 import { Tools } from './tools.js';
 
 const bodySchema = z.strictObject({
@@ -23,10 +27,19 @@ function redact(s: string) {
 export async function history(req: any, res: Response) {
   const { rows } = await query(recent, [req.userId]);
   const last = rows[0]?.role === 'assistant' ? rows[0].content : {};
-  const orderId = rows.find((r) => r.role === 'assistant' && r.content.order)?.content.order;
-  res.json({
+  const orderId =
+    rows.find((r) => r.role === 'assistant' && r.content.order)?.content.order ??
+    (
+      await query(
+        "SELECT id FROM orders WHERE user_id=$1 AND status NOT IN ('DELIVERED','CANCELLED') AND created_at > now() - interval '180 seconds' ORDER BY created_at DESC LIMIT 1",
+        [req.userId],
+      )
+    ).rows[0]?.id;
+  res.set('Cache-Control', 'no-store').json({
+    archives: await archives(req.userId),
     order_id: orderId,
     messages: rows.reverse().map((r) => ({ role: r.role, text: r.content.text })),
+    choices: last.choices,
     review: publicReview(last, req.sessionId),
   });
 }
@@ -109,6 +122,7 @@ export async function chat(req: any, res: Response) {
   await query(record, [userId, 'assistant', memory]);
   const result = {
     order_id: memory.order,
+    choices: memory.choices,
     reply: memory.text,
     review: publicReview(memory, req.sessionId),
     cart,
@@ -120,4 +134,43 @@ export async function chat(req: any, res: Response) {
   for (const part of memory.text.match(/[^\n]+\n?|\n/g) ?? []) emit({ type: 'text', text: part });
   emit({ type: 'done', ...result });
   res.end();
+}
+
+// The caller holds the user's row lock, the same lock used for turn admission.
+export async function invalidateReview(tx: PoolClient, userId: string, archive: boolean) {
+  const { rows } = await tx.query(recent, [userId]);
+  const latest = rows[0];
+  if (latest?.role === 'user' && latest.active)
+    throw new CommerceError('busy', 'Wait for the current message to finish.', 409);
+  if (archive) {
+    if (latest?.content?.pending?.id)
+      await tx.query('UPDATE order_confirmations SET used=true WHERE user_id=$1 AND id=$2', [
+        userId,
+        latest.content.pending.id,
+      ]);
+    await tx.query(
+      "UPDATE conversation_history SET conversation_id=$2 WHERE user_id=$1 AND conversation_id='genie'",
+      [userId, randomUUID()],
+    );
+  } else {
+    await tx.query('UPDATE order_confirmations SET used=true WHERE user_id=$1 AND used=false', [userId]);
+    if (latest)
+      await tx.query(record, [
+        userId,
+        'assistant',
+        {
+          text: 'Preferences saved. Review your cart again before ordering.',
+          order: latest.content.order,
+          limits: latest.content.limits,
+        },
+      ]);
+  }
+}
+
+export async function resetChat(userId: string) {
+  await transaction(async (tx) => {
+    await tx.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
+    await invalidateReview(tx, userId, true);
+  });
+  return { ok: true };
 }

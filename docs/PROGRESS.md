@@ -53,3 +53,23 @@ Codex implemented the accelerated simulator, authenticated event stream, in-chat
 Local PostgreSQL checks passed 31 tests with one optional legacy-import test skipped. The browser harness used simulated provider replies. Desktop Chromium observed the real 15-second acceptance, reconnected after a server restart and restored all five timestamps on reload. The harness advanced only its own test order clock for the later stages. Mobile Chromium verified cancellation and refresh. The external harness is separate from the repository test suite. Public hosting, live model reliability and measured intent evaluations still need verification.
 
 Suggested commit — feat: simulate order progress and stream private tracking updates
+
+## 22 December — accounts and responsive ordering
+
+Added sign-up, sign-in, logout, editable delivery preferences, a fresh demo entry point, selectable catalogue results and quantity controls. Wide screens show a side cart. Small screens use a cart drawer. Profile edits and new chats invalidate pending checkout approval. A blocked quantity change now explains how to review the unchanged cart instead of inviting an ambiguous yes.
+
+The isolated PostgreSQL run passed 34 Vitest checks with one optional legacy import skipped. TypeScript and the production build passed. All three Playwright tests passed in Chromium with provider keys disabled, including 390 px and 1360 px checkout, budget rejection, decline, confirmation, tracking after refresh and account restoration. A separate Chromium run with simulated model output also exercised mobile cart edits, profile changes and starting a fresh chat. No live model or public hosting checks were performed in this milestone.
+
+Next, measure sample intents after checking model quota and verify the deployed app and remote MCP endpoint from outside the host.
+
+Suggested commit — feat: add account settings and responsive ordering with browser tests
+
+## 22 December — recent chats and reliable dish choices
+
+Opening the page starts a fresh conversation. The same happens after 30 minutes without a message when no draft or dialog is open. The last 24 hours of archived chats are available read-only by owner. Existing reviews expire, the cart stays, and an active delivery can still be tracked. New web demos can resume via a one-day cookie. Signing out revokes access. The new SVG tab icon uses the Twiggy Genie mark.
+
+Before the fix, two isolated regression tests failed. “Need briyani” timed out with a simulated provider timeout. “Third one” missed the displayed third dish when the simulated next call returned HTTP 503. Common searches now use validated MCP catalogue filters and ordinal choices use the current result list. Other requests can still require Gemini. No live provider reliability improvement is claimed.
+
+After the fix, typecheck and build passed. Vitest passed 39 checks on isolated PostgreSQL with one optional legacy test skipped. Six Chromium checks passed with provider keys disabled, including fresh chat on reload, simulated inactivity, history on desktop and mobile, refusal of old approvals, the favicon resource and demo recovery in a new tab. These are regression checks, separate from the 40 supplied intents. Next, measure intents under an agreed provider budget and verify public deployment.
+
+Suggested commit — fix: add recent chat history, reliable menu choices and a Twiggy tab icon

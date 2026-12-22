@@ -19,7 +19,7 @@ import { edit, tighten, normalizeAllergens, type Limits } from './rules.js';
 export { normalizeAllergens } from './rules.js';
 export async function profile(id: string, client: any = pool): Promise<Profile> {
   const r = await client.query(
-    `SELECT u.id,p.city,p.diet,p.budget,p.version,a.address,a.lat,a.lng,up.allergens FROM users u JOIN profiles p ON p.user_id=u.id JOIN addresses a ON a.user_id=u.id JOIN user_preferences up ON up.user_id=u.id WHERE u.id=$1`,
+    `SELECT u.id,(u.email IS NULL) AS demo,p.city,p.diet,p.budget,p.version,a.address,a.lat,a.lng,up.allergens FROM users u JOIN profiles p ON p.user_id=u.id JOIN addresses a ON a.user_id=u.id JOIN user_preferences up ON up.user_id=u.id WHERE u.id=$1`,
     [id],
   );
   if (!r.rowCount) throw new CommerceError('unauthorized', 'User not found', 401);
@@ -254,7 +254,7 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
       if (total > limit)
         throw new CommerceError(
           'over_budget',
-          `Cart would total ₹${total}, above your ₹${limit} limit. Would you like a smaller order?`,
+          `Cart would total ₹${total}, above your ₹${limit} limit. ${current.lines.length ? 'Your cart is unchanged. Choose “Review order” to see it again or reduce the quantity.' : 'Your cart is still empty. Try a cheaper dish or a smaller quantity.'}`,
         );
       await tx.query(
         `INSERT INTO cart_items(cart_id,dish_id,quantity) VALUES($1,$2,$3)
@@ -297,7 +297,7 @@ export async function preview(userId: string, extra: Limits = {}) {
     if (v.total > cap)
       throw new CommerceError(
         'over_budget',
-        `The cart is ₹${v.total}, above your ₹${cap} limit. Would you like a smaller order?`,
+        `The cart is ₹${v.total}, above your ₹${cap} limit. Reduce the quantity or remove an item before reviewing.`,
       );
     for (const d of c.lines) {
       if (!d.is_open || d.city !== p.city || !eligible(d, p, limits))

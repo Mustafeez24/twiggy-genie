@@ -24,3 +24,15 @@ The order creation timestamp is the clock origin. Node timers wake the simulator
 The service locks the matching order by owner and ID before checking PostgreSQL time. It writes all missing status timestamps and the current status in one transaction. This keeps concurrent streams and tool calls from adding duplicate events. A late cancellation preserves already due transitions. Delivered and cancelled orders never advance.
 
 The React tracker uses authenticated fetch to read the event stream. It receives the full timeline on reconnect and does not put a bearer token in the URL. Tokens stay out of model calls. A single tracker follows the last order referenced in the user's conversation.
+
+## Browser sessions and review invalidation
+
+The React client loads the profile, chat and cart for one bearer session. Sign-in restores that account. Browser demos use a distinct start route and a 24-hour bearer session. A SameSite Strict, HttpOnly cookie scoped to /api/demo allows the browser to resume that demo within its original lifetime. Set PUBLIC_BASE_URL to the actual HTTPS origin for the Secure flag. The resume endpoint checks a custom request header, token, live session and demo ownership. The evaluator route remains cookie-free. The browser keeps its bearer token in session storage and moves a previous local storage token there on successful load. Sign-out deletes the server session and clears the browser state. Client-side script can read this token, so the page relies on trusted scripts and renders menu data as text. The browser sends a chat review reference. The actual MCP confirmation ID stays on the server.
+
+Cart buttons submit edits through the same authenticated chat controller as typed commands. The server uses a short PostgreSQL user row lock to coordinate profile updates, new chats and turn admission. A profile change invalidates open confirmations and supersedes any pending chat review in the same transaction. Starting a chat archives the previous thread for that user and invalidates its pending approval. Both paths retain the cart. Checkout rechecks profile and cart versions, current limits and availability. A delivery address is descriptive. Without supplied coordinates, travel uses the catalogue city centre.
+
+## Recent chat access
+
+The active thread has ID `genie`. On page entry the client calls `POST /api/chat/new` before restoring profile, cart and active order information. The same row lock used for manual chat resets serializes archival and invalidates pending chat consent. Repeated resets with no messages add no entries. The active conversation is shared across tabs for that user.
+
+`GET /api/chat/history` includes owner-scoped archive titles ordered by latest activity. `GET /api/chat/archives/:id` returns only text and role for an eligible conversation. Each endpoint checks a rolling 24-hour visibility window against database time. Opening an archive does not extend its lifetime, change the current thread or reveal approval state. An archive is separate from the model context. There is no scheduled deletion in this change.

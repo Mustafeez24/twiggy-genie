@@ -6,7 +6,15 @@ Twiggy Genie is a local prototype for the India AI Open 2026 ordering challenge.
 
 Implemented against Neon PostgreSQL: evaluator token issuance, password-hashed signup/login/logout, editable profile/address, catalogue filtering, menu eligibility, cart budget checks, single-use preview, staged high-value confirmation protocol, owner-scoped order lookup/cancellation, and eight official MCP SDK tools at `/mcp`. The SQLite catalogue, profiles, carts, orders and confirmations were imported read-only and the source file remains untouched. The optional original import check is separate from the fresh database tests.
 
-Genie now uses a server-side Gemini search planner, an authenticated MCP client and a PostgreSQL conversation controller. The demo UI streams tool events, reconciles the cart and asks for a separate confirmation. An authenticated order timeline shows simulated progress. The full account UI, measured intent evaluations and public deployment are pending.
+Genie now uses a server-side Gemini search planner, an authenticated MCP client and a PostgreSQL conversation controller. The demo UI streams tool events, reconciles the cart and asks for a separate confirmation. An authenticated order timeline shows simulated progress. The account and delivery preferences screens are implemented. Measured intent evaluations and public deployment remain pending.
+
+## Test access and delivery preferences
+
+Select **Try demo** or send a first message for a fresh demo cart. No shared login is needed. For an account you can return to, choose **Sign in** and then **New here? Create an account**. Use a test email, a unique test password of at least ten characters and a fictional address. Sign out and sign in again to restore your saved preferences and cart. Signing out of a demo ends access to that demo.
+
+Use **Edit** in the preferences panel or **Preferences** on mobile to change the city, address, diet, allergens and budget. Saving changes expires pending reviews. Existing cart lines stay visible and are checked again before checkout. Remove incompatible items before reviewing again. **New chat** archives the conversation and ends pending chat approval while keeping the cart and orders. Opening the page, refreshing, signing in, or returning after 30 minutes without a message starts a fresh conversation. The idle reset waits if you are composing a message. **Chat history** lists previous conversations for 24 hours from the last message. On smaller screens, use **History**. Transcripts are read-only. The time window controls visibility and access. It does not delete historical rows. Tabs for one account share a single active conversation. Opening a new tab can end the previous tab’s pending review.
+
+New browser demos can resume in the same browser for up to 24 hours from creation via a private cookie. Sign out on shared devices. A demo created on an older build may require keeping the tab open. Registered users can sign back into their own account.
 
 ## Try the ordering flow
 
@@ -20,13 +28,13 @@ Use the development database and the setup below. Set `GEMINI_MODEL=gemini-4-hyd
 
 The web app requests `application/x-ndjson` from `POST /api/chat` to receive live tool events, cart changes, answer lines and the final state. Ordinary JSON clients can send `{"message":"Review order"}` and receive the full result. `GET /api/chat/history` restores the last 20 messages for the signed-in user. Only the same session may confirm its review. A review reference in the UI identifies a chat turn, separate from the MCP confirmation ID. Above ₹2,000 use the second button or type “yes again” at the second prompt.
 
-The model can request filtered search or clarification. The server decides whether to edit, preview, approve or track, and builds factual replies from results. It sends up to three recent user requests with the current request to Gemini. Use simulated data only. Chat history persists in the database. Model calls have a 40-second timeout and no automatic retry. If the provider fails, a simple browse request such as “Show me masala dosa” can use a labelled, read-only MCP catalogue search. The server logs an error category, HTTP status when available and elapsed milliseconds. Never paste private credentials into chat. The controller limits a turn to eight tool steps and a 55-second deadline. It connects to the app's own listening port over loopback, so use a long-running Node host with loopback networking.
+Simple requests like “Need briyani”, common dish searches and the three search buttons directly call authenticated MCP search. The selected profile and any stricter cart limits still apply. “Third one”, “3rd”, and “option 3” select only a currently offered item and start a review. The model can request filtered search or clarification for more complex wording. The server decides whether to edit, preview, approve or track, and builds factual replies from results. It sends up to three recent user requests with the current request to Gemini. Use simulated data only. Chat history persists in the database. Model calls have a 40-second timeout and no automatic retry. If the provider fails, a simple browse request such as “Show me masala dosa” can use a labelled, read-only MCP catalogue search. The server logs an error category, HTTP status when available and elapsed milliseconds. Never paste private credentials into chat. The controller limits a turn to eight tool steps and a 55-second deadline. It connects to the app's own listening port over loopback, so use a long-running Node host with loopback networking.
 
 `add_to_cart` keeps its original arguments and supports optional `action` values `add`, `set`, `remove` and `swap`. Pass the existing dish as `replace_dish_id` for swaps and the new dish as `dish_id`. Use `expected_version` for conflict detection. Additional `constraints` on search, edits and preview can narrow diet, allergens and total budget. Natural language recognition is limited. Free-form edits outside supported phrases can require clarification.
 
 ## Live simulated orders
 
-After confirming, leave the chat open or refresh it. The latest order in the conversation appears below the chat with its status history. Ask “Track order” for a fresh snapshot, or “Track TG-12345678” with your own ID. Older simulated orders can already be delivered on their first read.
+After confirming, leave the chat open or refresh it. A fresh chat can still show an in-progress delivery. Completed orders do not reopen automatically. Ask “Track order” for a fresh snapshot, or “Track TG-12345678” with your own ID. Older simulated orders can already be delivered on their first read.
 
 | Time after placement | State |
 | --- | --- |
@@ -66,7 +74,19 @@ The pooled Neon URL goes in `DATABASE_URL`. Leave `DATABASE_URL_DIRECT` blank un
 
 Only use `npm.cmd run migrate:sqlite` when importing your own legacy SQLite data. The optional test enabled by `CHECK_ORIGINAL_SQLITE_IMPORT=1` checks row count thresholds from the original development database. A fresh setup does not require private records.
 
-Commands: `npm.cmd run dev`, `npm.cmd run build`, `npm.cmd start`, `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run migrate`, `npm.cmd run migrate:sqlite`, `npm.cmd run seed`, `npm.cmd run db:status`, `npm.cmd run mcp:test`, `npm.cmd run persistence:test`, `npm.cmd run eval`, `npm.cmd run browser:test` (`eval` and browser checks remain incomplete harnesses).
+Commands: `npm.cmd run dev`, `npm.cmd run build`, `npm.cmd start`, `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run migrate`, `npm.cmd run migrate:sqlite`, `npm.cmd run seed`, `npm.cmd run db:status`, `npm.cmd run mcp:test`, `npm.cmd run persistence:test`, `npm.cmd run eval`, `npm.cmd run browser:test` (intent scoring is still in progress).
+
+## Browser checks
+
+Use a seeded development database. These checks create test identities and simulated orders in the configured database. The test server starts the production build on port 3199 with model keys disabled, so the common searches and choices exercise real MCP without provider calls. Leave port 3199 free. Chromium needs a one-time install unless `CHROMIUM_PATH` already points to a suitable local executable.
+
+```powershell
+npm.cmd run build
+npx.cmd playwright install chromium
+npm.cmd run browser:test
+```
+
+The browser suite covers history, a new tab, typo handling, option selection, the tab icon, checkout at 390 and 1360 pixels, an over-budget edit, decline and confirmation, tracker recovery after reload, and account registration, preference edits and sign-in. It does not measure live Gemini quality.
 
 ## Evaluator token and MCP
 
@@ -88,4 +108,4 @@ The supplied `is_open` field is treated as the availability snapshot. ETA is pre
 
 ## AI usage log
 
-Codex helped implement and test the chat controller, MCP client, cart edits and web UI. The developer reported one live Hydrogen connectivity test of search (194 tokens, 19,985 ms for the whole script). The test suite isolates provider calls with test doubles. The expanded planner and multi-turn flow still need live model validation. The current evaluation harness calls chat for one sample by default and reports pass as null until scoring is implemented. Requests can consume provider quota. No intent success rate is claimed.
+Codex helped implement and test the history sidebar, read-only transcript access, common search shortcuts, favicon, chat controller, MCP client, cart edits, responsive web app, original SVG illustrations, account forms, consent invalidation and Playwright checks. The developer reported one live Hydrogen connectivity test of search (194 tokens, 19,985 ms for the whole script). The test suite isolates provider calls with test doubles. The expanded planner and multi-turn flow still need live model validation. The current evaluation harness calls chat for one sample by default and reports pass as null until scoring is implemented. Requests can consume provider quota. No intent success rate is claimed.

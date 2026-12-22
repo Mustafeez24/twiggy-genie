@@ -167,9 +167,10 @@ describe('Gemini search diagnostics and catalogue fallback', () => {
       status: 400,
       message: 'Invalid functionDeclarations schema PRIVATE_TOKEN',
     });
-    const result = await a.chat('Show me masala dosa');
+    const result = await a.chat('Show me Mysore masala dosa');
     expect(result.error).toBe('provider_schema');
-    expect(result.reply).toContain('HTTP 400');
+    expect(result.reply).toContain('Using direct catalogue search');
+    expect(result.reply).not.toMatch(/HTTP 400|provider_schema/);
     expect(result.reply).toContain('Masala Dosa');
     expect(result.events.map((e: { tool: string }) => e.tool)).toEqual(['view_cart', 'search_restaurants']);
     expect(result.cart.total).toBe(0);
@@ -212,8 +213,50 @@ describe('Gemini search diagnostics and catalogue fallback', () => {
   it('asks for clarification on invalid arguments instead of ignoring a restriction', async () => {
     const a = await account();
     generate.mockResolvedValueOnce(search({ query: 'dosa', allergens: ['unknown'] }));
-    const result = await a.chat('Show me dosa');
+    const result = await a.chat('Show me Mysore dosa');
     expect(result.error).toBe('invalid_filters');
     expect(result.events).toHaveLength(1);
   });
+});
+
+describe('Common searches and follow-up choices during provider outages', () => {
+  it('handles a misspelled biryani request and spicy food without waiting for Gemini', async () => {
+    const a = await account(500);
+    generate.mockRejectedValue({ name: 'TimeoutError' });
+    const biryani = await a.chat('Need briyani');
+    expect(biryani.reply).toMatch(/Biryani/);
+    expect(biryani.cart.lines).toHaveLength(0);
+    expect(biryani.choices.every((d: any) => d.price <= 500 && d.veg_type === 'veg')).toBe(true);
+    const options = await a.chat('Show me spicy food');
+    expect(options.choices).toHaveLength(3);
+    expect(options.choices.every((d: any) => d.spice_level >= 3)).toBe(true);
+    expect(generate).not.toHaveBeenCalled();
+  });
+  it('uses the third displayed dish for “third one” even if the next provider call would return 503', async () => {
+    const a = await account(500);
+    generate
+      .mockResolvedValueOnce(search({ query: 'Mysore Masala Dosa' }))
+      .mockRejectedValue({ status: 503 });
+    const list = await a.chat('Find a South Indian breakfast for me');
+    const result = await a.chat('third one');
+    expect(result.cart.lines[0]?.dish_id).toBe(list.choices[2].id);
+    expect(result.review.stage).toBe(0);
+    expect(result.events.map((e: any) => e.tool)).toEqual(['view_cart', 'add_to_cart', 'preview_order']);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('answers quick filters without model access and refuses a choice from a previous chat', async () => {
+  const a = await account(500);
+  const price = await a.chat('Find food under ₹300');
+  expect(price.choices.length).toBeGreaterThan(0);
+  expect(price.choices.every((d: any) => d.price < 300)).toBe(true);
+  const fast = await a.chat('Find a meal within 30 minutes');
+  expect(fast.choices.length).toBeGreaterThan(0);
+  expect(fast.choices.every((d: any) => d.eta_minutes <= 30)).toBe(true);
+  await a.post('/api/chat/new', {});
+  const stale = await a.chat('third one');
+  expect(stale.cart.lines).toHaveLength(0);
+  expect(stale.review).toBeNull();
+  expect(generate).not.toHaveBeenCalled();
 });
