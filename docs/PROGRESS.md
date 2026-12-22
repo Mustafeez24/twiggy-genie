@@ -3,17 +3,17 @@
 | Milestone | Implementation | Local checks | Live evidence | Status / next work |
 |---|---|---|---|---|
 | M1 Auth/data | `src/server-pg.ts`, `src/db.ts`, `migrations/001_initial.sql` | Neon integration covers evaluator, signup/login/profile/logout; typecheck passed | Local Neon verified | Implemented locally; public deployment not tested |
-| M2 Commerce | `src/commerce-pg.ts`, `scripts/seed.ts` | 6 DB integration tests; seeded twice without duplicates | Neon contains 120/3000 | Core path checked; full 15 scenario suite remains |
-| M3 MCP | `src/mcp/server.ts` | Official SDK invoked all eight tools over HTTP | Local Neon endpoint | Passed locally; no public endpoint tested |
-| M4 Agent | `src/server-pg.ts`, `src/web/main.tsx` | Typecheck/build | None | Gemini key unavailable; complete consent controller, trace presentation and review UI |
-| M5 Guardrails | `src/commerce-pg.ts` | 6 DB tests cover isolation, allergen, budget, replay, high-value stage | None | Add race and injection regression coverage |
-| M6 Evaluation | `scripts/eval.ts` | Harness not run | None | Not an agent eval yet; implement exact 40-case production-path scoring |
-| G1 trace | `src/server-pg.ts`, `src/web/main.tsx` | Not verified | None | Server emits tool events; UI wiring remains partial |
-| G2 history | — | — | — | Not implemented |
-| G3 SSE tracking | — | — | — | Not implemented |
-| Hinglish bonus | — | — | — | Not verified/implemented |
-| Time suggestions | — | — | — | Not implemented |
-| Voice | — | — | — | Deferred |
+| M2 Commerce | `src/commerce-pg.ts`, `scripts/seed.ts` | Seed and ordering scenarios passed | Neon seed verified | Verify hosted filters and ETA |
+| M3 MCP | `src/mcp/server.ts`, `src/mcp/outputs.ts` | SDK discovered all eight tools over HTTP | Local app only | Check hosted endpoint with a real client |
+| M4 Agent | `src/agent/order.ts`, `src/agent/planner.ts` | Chat and consent tests passed | One Gemini search reported by developer | Verify multi-turn live quality |
+| M5 Guardrails | `src/commerce-pg.ts` | 21 ordering checks passed | Local app only | Hidden cases unknown |
+| M6 Evaluation | `scripts/eval.ts`, `scripts/evaluation/` | 3/3 smoke cases with models disabled | Pending | Verify quota and measure at least 25 cases |
+| G1 trace | `src/agent/chat.ts`, `src/web/main.tsx` | Local streamed tool events and answer lines | Pending | Check host buffering |
+| G2 suggestions | `src/agent/suggestions.ts` | Owner isolation and eligibility checks passed | Pending | Try after simulated delivery |
+| G3 SSE | `src/order-stream.ts`, `src/web/OrderTracker.tsx` | Lifecycle and restart passed | Local delivery reported | Check hosted reconnection |
+| Hinglish | `src/agent/hinglish.ts` | Controller and Chromium checks passed | Pending | Try free-form variations |
+| Meal suggestions | `src/agent/suggestions.ts` | Five time windows and results checked | Pending | Check hosted UI |
+| Voice and backup | `src/sarvam/`, `src/web/Voice.tsx` | Simulated providers and browser audio passed | Pending | Confirm credits before live use |
 
 ## Actual checks (2026-12-22)
 
@@ -92,3 +92,41 @@ Verification against a disposable seeded PostgreSQL database included typecheck,
 Next, verify free quota before a small live test and the required 25 or more measured cases. Publish actual numbers, review uncertain cases, and verify deployment separately. No live model quality, hidden score or ranking is inferred here.
 
 Suggested commit — feat: add independent ordering evaluations and preserve requested portions
+
+## 22 Dec 2026 • Ordering regression suite
+
+The initial run against d72de6e passed 16 of 19 tests. A bare valid token reached MCP negotiation (HTTP 406 instead of 401). A ₹1 increase paired with a ₹1 decrease passed the old total-only price check. Closing a restaurant between the preview and first high-value approval still issued a second prompt. The last case created no order but offered a stale quote.
+
+REST and MCP now share bearer validation. Both stages of checkout compare every priced line and revalidate availability. The test harness also checks simultaneous previews and expired sessions. Eight tools have field-level output schemas. The test-only PostgreSQL adapter creates an isolated schema, loads the official archive and sets the search path locally inside each transaction.
+
+After the changes, 21/21 dedicated checks passed on an initially empty disposable database with no public tables or test schemas left behind. Typecheck and production build passed. The seeded full run passed 70 Vitest tests with one optional import check skipped, six Chromium tests and three model-disabled smoke cases. The restart test recovered exactly one receipt and rejected replay. No model requests or live deployment checks were performed.
+
+Next, check available free quota and run a small live sample before measuring at least 25 intents. Check public deployment separately.
+
+Suggested commit — fix: validate checkout snapshots and add MCP ordering regression coverage
+
+## 22 Dec 2026 • Hinglish, previous orders, meal suggestions and opt-in speech
+
+Added optional voice input, reviewable drafts, spoken replies and a read-only fallback for transient Gemini failures. Common Hinglish requests, corrections and meal suggestions run through the existing authenticated MCP client. The tests exercise multiple ingredient exclusions, question marks on an affirmative, stale approval after a blocked quantity change, the recording cancel path and audio playback after a rate-limit response.
+
+Typecheck and production build passed. On a disposable PostgreSQL database, 89 Vitest checks passed with one optional import check skipped. All nine Chromium checks passed at desktop or mobile widths. Restart persistence and three model-disabled sample journeys passed. No live provider, quota, public deployment or full evaluation was tested. The next step is a short live speech check using verified credits, followed by measured agent evaluations and hosted client verification.
+
+Suggested commit — feat: add Hinglish ordering, meal suggestions and optional Sarvam voice
+
+## 22 Dec 2026 • Dish search relevance
+
+A browser report showed desserts for “briyani”. The original filter searched a combined dish, venue and cuisine string. The browser test checked the entire result card and accepted a match in the restaurant name. The new check inspects the dish title and covers an empty result in Bengaluru, a separate request for alternatives and a successful search after changing the city to Hyderabad.
+
+Updated `src/food-query.ts`, the shared commerce search, the planner, controller and result controls. Search keeps the selected city, dietary restrictions and budget. Corrections do not create dishes or modify the original seed. The six targeted scenarios check the real local HTTP MCP route with external models disabled. Live deployment and the full agent evaluation are still pending.
+
+Suggested commit — fix: distinguish menu dishes from venue names and offer explicit alternative searches
+
+## 22 Dec 2026 • Voice availability and safe errors
+
+Two live microphone transcripts were reported by the developer. The original generic failure did not identify the provider response or server allowance at failure time. Playback with the live account is still unverified. The app now checks the shared process allowance when the voice window opens and before playback, refreshes after recording, and reports a local cap separately from provider or browser failures. No billing, model, retry or cap changes were made.
+
+## 22 Dec 2026 • Short quantities and checkout requests
+
+The old controller treated a bare number as a menu selection and sent “need 2” and “place the order” to the search planner. Codex helped add local handling and regression tests for these turns. After a list, a bare number selects the corresponding item. After a single-item review it sets the quantity. Multiple items require clarification. The controller checks the cart version, reuses the commerce constraints and obtains a fresh preview after the edit. A checkout request always reviews the current cart and waits for separate confirmation.
+
+Use a development database and run npm.cmd run test:guards -- -t "Short quantities|Checkout phrases" with the organizer ZIP available. These tests exercise authenticated HTTP MCP with providers disabled. They include the ₹228 to ₹456 cart correction, cancellation, stale reviews and an explicit approval.

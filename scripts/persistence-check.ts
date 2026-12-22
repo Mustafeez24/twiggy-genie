@@ -39,16 +39,36 @@ try {
   if (!added.ok) throw new Error('Could not create persistence fixture.');
   const p = await fetch(`${base}/api/order/preview`, { method: 'POST', headers }),
     preview = (await p.json()) as any;
-  const placed = await fetch(`${base}/api/order/place`, {
+  if (!p.ok || !preview.confirmation_id) throw new Error('Missing preview.');
+  const place = () =>
+    fetch(base + '/api/order/place', {
       method: 'POST',
       headers,
       body: JSON.stringify({ confirmation_id: preview.confirmation_id }),
-    }),
-    order = (await placed.json()) as any;
-  if (!placed.ok) throw new Error('Could not place persistence fixture.');
+    });
+  // Discard both response bodies. Recover the outcome only from saved receipts.
+  const responses = await Promise.all([place(), place()]);
+  if (responses.filter((r) => r.ok).length !== 1 || responses.filter((r) => r.status === 400).length !== 1)
+    throw new Error('Expected one successful write and one rejection.');
+  await Promise.all(responses.map((r) => r.body?.cancel()));
   stop();
   await new Promise((r) => setTimeout(r, 500));
   await start();
+  const retry = await place();
+  if (retry.status !== 400 || ((await retry.json()) as any).error !== 'invalid_confirmation')
+    throw new Error('Replayed approval was not rejected after restart.');
+  const receipts = await fetch(base + '/api/orders', { headers });
+  const saved = ((await receipts.json()) as any).orders;
+  if (
+    !receipts.ok ||
+    saved.length !== 1 ||
+    saved[0].total !== 343 ||
+    saved[0].lines.length !== 1 ||
+    saved[0].lines[0].dish_id !== 'D0001' ||
+    saved[0].lines[0].quantity !== 1
+  )
+    throw new Error('Expected one matching durable receipt.');
+  const order = { order_id: saved[0].id };
   const tracked = await fetch(`${base}/api/orders/${order.order_id}`, {
       headers: { authorization: `Bearer ${token}` },
     }),
@@ -65,7 +85,8 @@ try {
       serverRestarted: true,
       persistedOrder: true,
       status: state.status,
-      order_id: order.order_id,
+      persistedCount: saved.length,
+      replayRejected: true,
       confirmationIdOmitted: true,
     }),
   );

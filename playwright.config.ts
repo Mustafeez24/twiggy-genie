@@ -9,6 +9,13 @@ export default defineConfig({
     command: 'node dist/src/server-pg.js',
     url: baseURL + '/api/ready',
     reuseExistingServer: false,
-    env: { NODE_ENV: 'production', PORT: '3199', GOOGLE_API_KEY: '', GEMINI_API_KEY: '' },
+    env: {
+      NODE_ENV: 'production',
+      PORT: '3199',
+      GOOGLE_API_KEY: '',
+      GEMINI_API_KEY: '',
+      SARVAM_API_KEY: '',
+      SARVAM_MAX_REQUESTS: '0',
+    },
   },
 });

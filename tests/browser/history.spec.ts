@@ -14,7 +14,11 @@ for (const width of [390, 1360]) {
       expect(icon).toMatch(/twiggy-genie.*svg/);
       expect((await page.request.get(icon!)).headers()['content-type']).toContain('image/svg+xml');
       await send('Need briyani');
-      await expect(page.locator('.result').first()).toContainText('Biryani');
+      await expect(page.locator('.answer').last()).toContainText('couldn’t find Biryani in Bengaluru');
+      await expect(page.locator('.result')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Show rice dishes' }).click();
+      await expect(page.locator('.result strong').first()).toContainText(/rice/i);
+      await expect(page.locator('.approvals')).toHaveCount(0);
       await page.getByRole('button', { name: 'Something spicy' }).click();
       await expect(page.locator('.result')).toHaveCount(3);
       await expect(page.locator('.result small').first()).toHaveText(/Spice [345]/);
@@ -55,4 +59,67 @@ test('return after inactivity starts a fresh chat and leaves the previous chat r
   await page.clock.fastForward(31 * 60 * 1000);
   await expect(page.locator('.welcome')).toBeVisible();
   await expect(page.locator('.pastItems')).toContainText('Show me spicy food');
+});
+
+test('dish search after changing diet, budget and delivery city', async ({ page }) => {
+  await page.goto('/');
+  const input = page.getByLabel('Message Genie');
+  const send = async (text: string) => {
+    await input.fill(text);
+    await input.press('Enter');
+  };
+  const last = page.locator('.answer').last();
+  const preferences = page.getByLabel('Account settings');
+  await send('malai takka');
+  await expect(last).toContainText('Malai Tikka in Bengaluru');
+  await preferences.click();
+  await page.getByLabel('Diet').selectOption('nonveg');
+  await page.getByLabel('Budget').fill('1000');
+  await page.getByText('Save preferences').click();
+  await expect(page.locator('aside')).toContainText('₹1000');
+  await send('briyani');
+  await expect(last).toContainText('Biryani in Bengaluru');
+  await expect(page.locator('.result')).toHaveCount(0);
+  await send('chicken briyani');
+  await expect(last).toContainText('Chicken Biryani in Bengaluru');
+  await page.getByRole('button', { name: 'Show chicken dishes' }).click();
+  await expect(page.locator('.result strong').first()).toContainText(/chicken/i);
+  await expect(page.locator('.approvals')).toHaveCount(0);
+  await preferences.click();
+  await page.getByLabel('City').selectOption('Hyderabad');
+  await page.getByText('Save preferences').click();
+  await expect(page.locator('dialog')).toHaveCount(0);
+  await send('chicken briyani');
+  await expect(page.locator('.result strong').first()).toContainText('Chicken Biryani');
+  for (const title of await page.locator('.result strong').allTextContents())
+    expect(title).toContain('Chicken Biryani');
+  await expect(page.locator('aside')).toContainText('Peanuts');
+  await expect(page.locator('aside')).toContainText('Your cart is empty');
+});
+
+test('need 2 updates a single reviewed line and requires fresh approval', async ({ page }) => {
+  await page.goto('/');
+  const input = page.getByLabel('Message Genie');
+  const send = async (text: string) => {
+    await input.fill(text);
+    await input.press('Enter');
+  };
+  await send('Schezwan fried rice');
+  await expect(page.locator('.result strong').first()).toContainText('Schezwan Fried Rice');
+  await send('1');
+  await expect(page.locator('.answer').last()).toContainText('1 × Schezwan Fried Rice');
+  await send('need 2');
+  await expect(page.locator('.answer').last()).toContainText('2 × Schezwan Fried Rice');
+  await expect(page.locator('aside')).toContainText('₹456');
+  await expect(page.locator('.approvals')).toBeVisible();
+  await expect(page.locator('.tracker')).toHaveCount(0);
+  await send('place the order');
+  // Both previews show ₹456. Wait for the new turn to finish before declining.
+  await expect(page.locator('.answer')).toHaveCount(4);
+  await expect(page.getByRole('button', {name:'No, keep cart'})).toBeEnabled();
+  await expect(page.locator('.answer').last()).toContainText('₹456 total');
+  await expect(page.locator('.answer').last()).toContainText('Reply “yes”');
+  await expect(page.locator('.tracker')).toHaveCount(0);
+  await send('no');
+  await expect(page.locator('.answer').last()).toContainText('No order placed');
 });

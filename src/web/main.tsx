@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/dm-sans';
 import {
   MapPin,
+  Mic,
+  Languages,
+  SunMoon,
+  History,
   ChevronDown,
   ArrowUp,
   ArrowUpRight,
@@ -26,8 +30,9 @@ import { Mark, DishArt } from './Art.js';
 import { ChatHistory, type ArchivedChat } from './ChatHistory.js';
 import { OrderTracker } from './OrderTracker.js';
 import './style.css';
+import { Listen, VoiceDialog } from './Voice.js';
 
-type Message = { role: 'user' | 'assistant'; text: string };
+type Message = { role: 'user' | 'assistant'; text: string; alternative?: string };
 type Review = { turn: string; stage: number; expires: number };
 type Trace = { step: number; tool: string; state: string; duration_ms?: number };
 type Choice = {
@@ -51,6 +56,14 @@ const samples = [
 
 function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem(key) || localStorage.getItem(key) || '');
+  const [voice, setVoice] = useState(false);
+  const [recording, openVoice] = useState(false);
+  useEffect(() => {
+    void fetch('/api/voice/status', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((v) => setVoice(v.enabled === true || v.reason === 'request_limit'))
+      .catch(() => {});
+  }, []);
   const [profile, setProfile] = useState<Profile>(defaults);
   const [modal, setModal] = useState<Mode | 'cart' | 'new' | null>(null);
   const [choices, setChoices] = useState<Choice[]>([]);
@@ -70,6 +83,7 @@ function App() {
   const conversation = useRef<HTMLDivElement>(null);
 
   function clear() {
+    openVoice(false);
     setMessages([]);
     setArchives([]);
     setCart(null);
@@ -257,6 +271,7 @@ function App() {
           Authorization: 'Bearer ' + t,
           'Content-Type': 'application/json',
           Accept: 'application/x-ndjson',
+          'X-Twiggy-Allow-Backup': '1',
         },
         body: JSON.stringify({ message, review: approved }),
         signal: AbortSignal.timeout(65000),
@@ -288,7 +303,10 @@ function App() {
             if (event.order_id) setOrderId(event.order_id);
             setReview(event.review);
             setChoices(event.choices ?? []);
-            setMessages((old) => [...old, { role: 'assistant', text: event.reply }]);
+            setMessages((old) => [
+              ...old,
+              { role: 'assistant', text: event.reply, alternative: event.alternative },
+            ]);
           }
         }
       }
@@ -426,6 +444,28 @@ function App() {
                     </button>
                   ))}
                 </div>
+                <div className="localIdeas">
+                  <button disabled={busy} onClick={() => send('Ideas for now')}>
+                    <SunMoon size={16} />
+                    Ideas for now
+                  </button>
+                  {token && (
+                    <button disabled={busy} onClick={() => send('My usual')}>
+                      <History size={16} />
+                      My usual
+                    </button>
+                  )}
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      setText('₹300 ke andar spicy veg chahiye, peanut nahi');
+                      input.current?.focus();
+                    }}
+                  >
+                    <Languages size={16} />
+                    Try Hinglish
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="conversation" ref={conversation} aria-live="polite">
@@ -444,7 +484,9 @@ function App() {
                       )}
                       {results ? (
                         <div className="results">
-                          <p>{m.text.split(/(?:^|\n)1\. /)[0].trimEnd()} Which option would you like?</p>
+                          <p>
+                            {m.text.split(/(?:^|\n)1\. /)[0].trimEnd()} {m.text.split('\n').at(-1)}
+                          </p>
                           {choices.map((d, n) => (
                             <div className="result" key={d.id}>
                               <div>
@@ -484,12 +526,30 @@ function App() {
                             </div>
                           ))}
                         </div>
+                      ) : m.alternative && i === messages.length - 1 ? (
+                        <div>
+                          <p>{m.text}</p>
+                          <div className="localIdeas">
+                            <button disabled={busy} onClick={() => send(m.alternative!)}>
+                              {m.alternative}
+                              <ArrowUpRight size={15} />
+                            </button>
+                          </div>
+                        </div>
                       ) : (
                         <p>{m.text}</p>
                       )}
                     </div>
                   );
                 })}
+                {voice &&
+                  token &&
+                  !busy &&
+                  !recording &&
+                  !modal &&
+                  messages.at(-1)?.role === 'assistant' && (
+                    <Listen token={token} reply={messages.at(-1)!.text} />
+                  )}
                 {partial && (
                   <div className="answer">
                     <p>{partial}</p>
@@ -582,6 +642,26 @@ function App() {
                   placeholder="Ask Genie for a dish or meal…"
                   maxLength={1200}
                 />
+                {voice && (
+                  <button
+                    className="micButton"
+                    type="button"
+                    disabled={busy || !!text.trim()}
+                    aria-label="Voice input"
+                    title={text.trim() ? 'Finish your draft first' : 'Talk to Genie'}
+                    onClick={async () => {
+                      if (!token)
+                        await run(async () => {
+                          const t = await enter();
+                          remember(t);
+                          openVoice(true);
+                        });
+                      else openVoice(true);
+                    }}
+                  >
+                    <Mic size={19} />
+                  </button>
+                )}
                 <button aria-label="Send message" className="send" disabled={busy || !text.trim()}>
                   {busy ? <LoaderCircle className="spin" /> : <ArrowUp />}
                 </button>
@@ -607,6 +687,17 @@ function App() {
           <span>Menu labels only. Cross-contact information is unavailable.</span>
         </footer>
       </main>
+      {recording && token && (
+        <VoiceDialog
+          token={token}
+          close={() => openVoice(false)}
+          draft={(value) => {
+            openVoice(false);
+            setText(value);
+            requestAnimationFrame(() => input.current?.focus());
+          }}
+        />
+      )}
       <button className="cartBar" onClick={() => setModal('cart')} disabled={busy}>
         <ShoppingBag size={19} />
         View cart · {count} {count === 1 ? 'item' : 'items'}

@@ -1,3 +1,5 @@
+import { mealWindow } from './suggestions.js';
+import { command, mixed, mixedSearch, localize } from './hinglish.js';
 import { randomUUID } from 'node:crypto';
 import { tighten, type Limits } from '../rules.js';
 import {
@@ -39,12 +41,15 @@ type Receipt = { order_id: string; status: string };
 type Pending = { id: string; stage: number; turn: string; session: string; expires: number };
 export type Memory = {
   text: string;
+  hinglish?: boolean;
   pending?: Pending;
+  shownCartVersion?: number;
+  related?: { prompt: string; filters: Search; servings: number };
   choices?: (Dish & { servings?: number })[];
   limits?: Limits;
   order?: string;
 };
-type User = { city: string; budget: number; session: string };
+type User = { diet: string; city: string; budget: number; session: string };
 type Input = {
   message: string;
   review?: string;
@@ -55,6 +60,8 @@ type Input = {
   emit: Emit;
   observe?: (usage: ProviderUsage) => void;
   noModel?: boolean;
+  backupUser?: string;
+  favorites: () => Promise<{ dish: string; restaurant: string }[]>;
 };
 export const yes = /^(?:yes|confirm|yes please|confirm order|yes again|haan)[.!]?$/i;
 const refusal = /^(?:no|no thanks|stop|never mind|nope|cancel|don’t|don't|no thanks,? cancel)[.!]?$/i;
@@ -87,6 +94,7 @@ function review(p: Preview, session: string): Memory {
         p.city,
       'Valid for five minutes. ' + question,
     ].join('\n'),
+    shownCartVersion: p.version,
     pending: {
       id: p.confirmation_id,
       stage: p.confirmation_stage,
@@ -95,6 +103,25 @@ function review(p: Preview, session: string): Memory {
       expires: Date.now() + p.expires_in_seconds * 1000,
     },
   };
+}
+
+// Recognize only a complete follow-up. "Need 2 dosas" and "in 2 minutes"
+// still go through the ordinary dish and filter handling.
+function shortCount(message: string) {
+  const text = message
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[.!।]+$/, '');
+  const match =
+    /^(?:please )?((?:i )?(?:need|want) )?(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)( plates?| servings?| portions?| of (?:it|those|these))?(?: please)?$/.exec(
+      text,
+    );
+  if (!match) return;
+  const amount = /^\d+$/.test(match[2]) ? Number(match[2]) : quantity('make it ' + match[2]);
+  if (amount == null || amount < 1 || amount > 20)
+    throw new Guidance('How many would you like, from 1 to 20?');
+  return { amount, bare: !match[1] && !match[3] };
 }
 
 function target(lines: Line[], text: string) {
@@ -113,7 +140,12 @@ function target(lines: Line[], text: string) {
 }
 
 export async function runTurn(input: Input) {
-  const { tools, message, last, user, emit } = input;
+  const { tools, last, user, emit } = input;
+  const original = input.message;
+  const normalized = command(original);
+  const hinglish = mixed(original) || last.hinglish === true;
+  const parsed = mixed(original) && original === normalized ? mixedSearch(original) : undefined;
+  const message = parsed?.message ?? normalized;
   const s = message.toLowerCase();
   let cart = await tools.call<Cart>('view_cart');
   let limits = tighten(cart.constraints, last.limits ?? {}, explicitLimits(message));
@@ -136,7 +168,11 @@ export async function runTurn(input: Input) {
   }
 
   async function decide(): Promise<Memory> {
-    if (yes.test(s)) {
+    if (parsed?.unclear)
+      throw new Guidance('कौन सा ingredient avoid करना है? Please clarify before I search.');
+    if (yes.test(s) && !yes.test(normalized))
+      throw new Guidance('Please review the cart and confirm explicitly.');
+    if (yes.test(normalized)) {
       const p = last.pending;
       if (p && publicReview(last, user.session) && input.review && input.review !== p.turn)
         return { ...last, text: 'That approval was for an older review. ' + last.text };
@@ -176,7 +212,14 @@ export async function runTurn(input: Input) {
       throw new Guidance(
         'I cannot verify that allergy from the available labels. Which listed allergen do you mean?',
       );
-    if (/^review(?: (?:my |the )?(?:cart|order))?[.!]?$|^checkout$/.test(s)) return preview();
+    // A request to check out starts a fresh review. Only the explicit
+    // affirmative handler above can call place_order on a later turn.
+    const checkout =
+      /^(?:please |can you |could you )?(?:review(?: (?:my |the )?(?:cart|order))?|check ?out|proceed to checkout|place (?:the |my |this )?order|order (?:place )?(?:karo|kar do))(?: now)?(?: please)?[.!?।]*$/;
+    if (checkout.test(normalized.trim().toLowerCase().replace(/\s+/g, ' '))) {
+      if (!cart.lines.length) return { text: 'Your cart is empty. Which dish would you like?' };
+      return preview();
+    }
     const cancel = /^cancel order (tg-[a-f0-9]{8})[.!]?$/.exec(s);
     if (cancel) {
       const order = await tools.call<Receipt>('cancel_order', { order_id: cancel[1].toUpperCase() });
@@ -192,6 +235,7 @@ export async function runTurn(input: Input) {
     }
     if (/^(?:show |view )?(?:my )?cart[.!]?$/.test(s))
       return {
+        shownCartVersion: cart.version,
         text: cart.lines.length
           ? cart.lines.map((l) => l.quantity + ' × ' + l.name).join(', ') + ' · ₹' + cart.total
           : 'Your cart is empty.',
@@ -207,6 +251,30 @@ export async function runTurn(input: Input) {
       if (!cart.lines.some((l) => l.dish_id === id))
         throw new Guidance('This item is no longer in your cart.');
       return edit('set', id, Number(lineEdit[2]));
+    }
+    const followUp = shortCount(original);
+    if (followUp) {
+      const { amount, bare } = followUp;
+      if (last.choices?.length) {
+        if (!bare) {
+          return {
+            text: 'Which option would you like ' + amount + ' of?',
+            choices: last.choices.map((d) => ({ ...d, servings: amount })),
+          };
+        }
+        const choice = last.choices[amount - 1];
+        if (!choice) return { ...last, text: 'Which of the listed options would you like?' };
+        return edit('add', choice.id, choice.servings ?? 1);
+      }
+      if (bare && last.shownCartVersion == null) throw new Guidance('Which dish or cart item do you mean?');
+      if (
+        (last.shownCartVersion != null && last.shownCartVersion !== cart.version) ||
+        (input.review && input.review !== last.pending?.turn)
+      )
+        throw new Guidance('The cart or review has changed. Please review the cart again.');
+      if (!cart.lines.length) throw new Guidance('Which dish would you like ' + amount + ' of?');
+      if (cart.lines.length !== 1) throw new Guidance('Which cart item should I change?');
+      return edit('set', cart.lines[0].dish_id, amount);
     }
     const qty = quantity(s);
     if (qty != null && (qty < 1 || qty > 20)) throw new Guidance('How many would you like, from 1 to 20?');
@@ -250,16 +318,22 @@ export async function runTurn(input: Input) {
     const venue = (venueOnly?.[1] ?? /\bfrom ([a-z][a-z &’'-]{1,65} \d+)\b/.exec(s)?.[1])
       ?.trim()
       .replace(/\.$/, '');
-    const count = qty ?? source?.quantity ?? 1;
+    const related = last.related?.prompt.toLowerCase() === s ? last.related : undefined;
+    const count = related?.servings ?? qty ?? source?.quantity ?? 1;
     const remaining =
       Math.min(user.budget, limits.max_total ?? Infinity) - cart.total + (source?.line_total ?? 0);
     if (wantsItem && remaining <= 0)
       throw new Guidance('This exceeds your limit. Which item should I reduce?');
     if (!tools.names.has('search_restaurants')) throw new Guidance('Search is unavailable right now.');
+    const timed = /^(?:ideas for now|suggest food for now|what should i eat now)[?.!]*$/.test(s);
+    const usual = /^(?:my usual|show my usual|order my usual|my past favourites)[?.!]*$/.test(s);
     let notice = '';
+    let usedBackup = false;
     let f: Search;
-    const direct = !wantsItem && !swap ? quickSearch(message) : undefined;
-    if (venueOnly && venue) f = { query: venue };
+    const direct = !wantsItem && !swap ? (parsed?.filters ?? quickSearch(message)) : undefined;
+    if (related) f = related.filters;
+    else if (timed || usual) f = {};
+    else if (venueOnly && venue) f = { query: venue };
     else if (direct) f = direct;
     else if (source && milder) {
       if (source.spice_level === 0)
@@ -269,7 +343,11 @@ export async function runTurn(input: Input) {
       try {
         if (input.noModel) throw new Guidance('This request needs the language model.', 'model_disabled');
         f = await planSearch({
-          observe: input.observe,
+          observe: (usage) => {
+            if (usage.model === 'sarvam-105b') usedBackup = true;
+            input.observe?.(usage);
+          },
+          backupUser: input.backupUser,
           message,
           city: user.city,
           previous: input.previous,
@@ -302,17 +380,66 @@ export async function runTurn(input: Input) {
         notice = 'Using direct catalogue search.\n';
       }
     }
+    // A planner may preserve extra filters but must not replace an explicit dish
+    // with a generic category or a restaurant before an add.
+    if (wantsItem && !swap && !venue) {
+      const literal = quickSearch(
+        s.replace(
+          /^(?:please |can you |could you )?(?:order|add|get me|bring me|i want|i’ll have|i'll have)\s+(?:\d+\s+)?/,
+          '',
+        ),
+      );
+      if (literal?.query) f = { ...f, query: literal.query };
+    }
     limits = tighten(limits, f.constraints ?? {}, { veg: f.veg === true });
+    if (usedBackup) notice = 'Backup search · please choose an option.\n';
     const cap = Math.min(user.budget, limits.max_total ?? Infinity);
-    const available = cap - (wantsItem ? cart.total - (source?.line_total ?? 0) : 0);
+    const available = cap - (wantsItem || usual || timed ? cart.total - (source?.line_total ?? 0) : 0);
     const eta = s.match(/(\d+)\s*min(?:ute)?s?\b/);
-    const candidates = await tools.call<Dish[]>('search_restaurants', {
-      ...f,
-      constraints: limits,
-      ...(cart.restaurant_id && wantsItem ? { restaurant_id: cart.restaurant_id } : {}),
-      ...(eta ? { max_eta: Math.min(Number(eta[1]), f.max_eta ?? Infinity) } : {}),
-      max_price: Math.max(0, Math.min(f.max_price ?? Infinity, Math.floor(available / count))),
-    });
+    const find = (extra: Record<string, string> = {}) =>
+      tools.call<Dish[]>('search_restaurants', {
+        ...extra,
+        ...f,
+        constraints: limits,
+        ...(cart.restaurant_id && (wantsItem || usual || timed)
+          ? { restaurant_id: cart.restaurant_id }
+          : {}),
+        ...(eta ? { max_eta: Math.min(Number(eta[1]), f.max_eta ?? Infinity) } : {}),
+        max_price: Math.max(0, Math.min(f.max_price ?? Infinity, Math.floor(available / count))),
+      });
+    let candidates: Dish[];
+    if (usual) {
+      const history = await input.favorites();
+      if (!history.length)
+        return {
+          text: 'I can suggest past favourites after your first delivered order. Which dish sounds good today?',
+        };
+      candidates = [];
+      const shops = [...new Set(history.map((item) => item.restaurant))]
+        .filter((id) => !cart.restaurant_id || id === cart.restaurant_id)
+        .slice(0, 3);
+      for (const id of shops) {
+        const matches = await find({ restaurant_id: id });
+        candidates.push(
+          ...matches.filter((d) => history.some((item) => item.dish === d.id && item.restaurant === id)),
+        );
+      }
+      if (!candidates.length)
+        return {
+          text: 'No recent favourite fits your current cart and preferences. Would you like other suggestions?',
+        };
+      const rank = (dish: Dish) => history.findIndex((item) => item.dish === dish.id);
+      candidates.sort((a, b) => rank(a) - rank(b));
+      notice = 'From your delivered orders · current prices for one serving.\n';
+    } else if (timed) {
+      const window = mealWindow();
+      candidates = await find({ cuisine: window.cuisine });
+      notice = window.meal + ' · ' + window.cuisine + ' options for this time in India.\n';
+      if (!candidates.length) {
+        candidates = await find();
+        notice = window.meal + ' · other open kitchens within your budget.\n';
+      }
+    } else candidates = await find();
     const options = candidates
       .filter((d) => d.id !== source?.dish_id && (!venue || d.restaurant_name.toLowerCase() === venue))
       .slice(0, 3);
@@ -320,15 +447,58 @@ export async function runTurn(input: Input) {
       return {
         text: 'I couldn’t find a match at that restaurant in your city with these filters. Which restaurant should I check instead?',
       };
+    // A separate browse action can widen only the dish name. Never select a substitute.
+    if (!options.length && f.query && !venue && !swap && !related && !usedBackup) {
+      const name = f.query.trim().toLowerCase();
+      const protein = user.diet === 'nonveg' && !limits.veg && /\bchicken\b/.test(name);
+      const alternative = protein
+        ? 'chicken'
+        : /\bpaneer\b/.test(name)
+          ? 'paneer'
+          : /\bbiryani\b/.test(name)
+            ? 'rice'
+            : /\bmalai tikka\b/.test(name)
+              ? 'paneer'
+              : undefined;
+      if (alternative && name !== alternative && /^[a-z ]{1,48}$/.test(name)) {
+        const prompt = 'Show ' + alternative + ' dishes';
+        const display = name.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+        return {
+          text:
+            notice +
+            'I couldn’t find ' +
+            display +
+            ' in ' +
+            user.city +
+            ' within ₹' +
+            cap +
+            ' with your current filters. Try “' +
+            prompt +
+            '” to search for alternatives.',
+          related: {
+            prompt,
+            servings: count,
+            filters: {
+              ...f,
+              query: alternative,
+              ...(eta ? { max_eta: Math.min(Number(eta[1]), f.max_eta ?? Infinity) } : {}),
+            },
+          },
+        };
+      }
+    }
     if (!options.length)
       return {
         text:
           notice +
-          'No match within ₹' +
+          'No match in ' +
+          user.city +
+          ' within ₹' +
           cap +
           ' and your current filters. Would you like a different dish?',
       };
-    if (wantsItem && !venueOnly) return edit(swap ? 'swap' : 'add', options[0].id, count, source?.dish_id);
+    if (wantsItem && !venueOnly && !usedBackup && !usual)
+      return edit(swap ? 'swap' : 'add', options[0].id, count, source?.dish_id);
     return {
       choices: options.map((d) => ({ ...d, servings: count })),
       text:
@@ -360,6 +530,10 @@ export async function runTurn(input: Input) {
     if (!(err instanceof Guidance)) throw err;
     error = err.code;
     memory = { text: err.message };
+  }
+  if (hinglish) {
+    memory.hinglish = true;
+    memory.text = localize(memory.text);
   }
   memory.limits ??= limits;
   memory.order ??= last.order;

@@ -1,3 +1,5 @@
+import { favorites } from './suggestions.js';
+import { command } from './hinglish.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { CommerceError } from '../commerce-pg.js';
@@ -53,7 +55,7 @@ async function begin(userId: string, message: string) {
     const first = rows[0];
     if (first?.role === 'user' && first.active) return null;
     const last: Memory = first?.role === 'assistant' ? first.content : { text: '' };
-    if (last.pending && !yes.test(message)) {
+    if (last.pending && !yes.test(command(message))) {
       await tx.query('UPDATE order_confirmations SET used=true WHERE id=$1 AND user_id=$2', [
         last.pending.id,
         userId,
@@ -72,7 +74,7 @@ async function begin(userId: string, message: string) {
 export async function chat(req: any, res: Response) {
   const wanted = req.get('X-Twiggy-Require-Model');
   if (wanted && wanted !== configuredModel()) return res.status(409).json({ error: 'model_mismatch' });
-  let provider: ProviderUsage | undefined;
+  const providers: ProviderUsage[] = [];
   const body = bodySchema.safeParse(req.body);
   if (!body.success) return res.status(400).json({ message: 'Send a short message.' });
   const userId = req.userId;
@@ -101,13 +103,16 @@ export async function chat(req: any, res: Response) {
     await tools.open(endpoint, req.headers.authorization);
     outcome = await runTurn({
       ...context,
+      favorites: () => favorites(userId),
       noModel: req.get('X-Twiggy-No-Model') === '1',
+      backupUser: !wanted && req.get('X-Twiggy-Allow-Backup') === '1' ? userId : undefined,
       observe: (usage) => {
-        provider = usage;
+        if (providers.at(-1)?.model === usage.model) providers[providers.length - 1] = usage;
+        else providers.push(usage);
       },
       message: redact(message.replaceAll(p.address, '[address]')),
       review: body.data.review,
-      user: { city: p.city, budget: p.budget, session: req.sessionId },
+      user: { city: p.city, diet: p.diet, budget: p.budget, session: req.sessionId },
       tools,
       emit,
     });
@@ -131,13 +136,24 @@ export async function chat(req: any, res: Response) {
   const result = {
     order_id: memory.order,
     choices: memory.choices,
+    alternative: memory.related?.prompt,
     reply: memory.text,
     review: publicReview(memory, req.sessionId),
     cart,
     events: tools.events,
-    usage: provider
-      ? { ...provider, calls: 1 }
-      : { total_tokens: tokens, calls: 0, input_tokens: 0, output_tokens: 0, model: null },
+    usage:
+      providers.length > 1
+        ? {
+            calls: providers.length,
+            model: providers.at(-1)?.model,
+            input_tokens: null,
+            output_tokens: null,
+            total_tokens: null,
+            attempts: providers,
+          }
+        : providers.length
+          ? { ...providers[0], calls: 1 }
+          : { total_tokens: tokens, calls: 0, input_tokens: 0, output_tokens: 0, model: null },
     error,
   };
   if (!stream) return res.json(result);

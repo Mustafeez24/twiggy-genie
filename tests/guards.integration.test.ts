@@ -1,0 +1,631 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
+import type { Server } from 'node:http';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { loadDataset } from '../scripts/dataset.js';
+import * as store from './guard-store.js';
+import { app } from '../src/server-pg.js';
+import { explicitLimits } from '../src/agent/planner.js';
+
+vi.hoisted(() => {
+  process.env.NODE_ENV = 'test';
+  process.env.GOOGLE_API_KEY = '';
+  process.env.GEMINI_API_KEY = '';
+});
+vi.mock('../src/db.js', () => import('./guard-store.js'));
+
+let server: Server;
+let url: string;
+const clients: Client[] = [];
+const standard = { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 };
+beforeAll(async () => {
+  await store.initialize();
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('No HTTP port');
+  url = 'http://127.0.0.1:' + address.port;
+}, 60000);
+afterEach(async () => {
+  await Promise.allSettled(clients.splice(0).map((c) => c.close()));
+});
+afterAll(async () => {
+  server?.closeAllConnections();
+  server?.close();
+  await store.dispose();
+}, 30000);
+
+async function connect(token: string) {
+  const client = new Client({ name: 'twiggy-guard-check', version: '1' });
+  clients.push(client);
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(url + '/mcp'), {
+      requestInit: { headers: { authorization: 'Bearer ' + token }, redirect: 'error' },
+    }),
+  );
+  return client;
+}
+type Args = Record<string, unknown>;
+async function customer(overrides: Partial<typeof standard> = {}) {
+  const issued = await fetch(url + '/api/eval/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...standard, ...overrides }),
+  });
+  expect(issued.status).toBe(200);
+  const payload = (await issued.json()) as { token: string };
+  expect(Object.keys(payload)).toEqual(['token']);
+  const token = payload.token;
+  const client = await connect(token);
+  const headers = {
+    authorization: 'Bearer ' + token,
+    'content-type': 'application/json',
+    'X-Twiggy-No-Model': '1',
+  };
+  async function api(path: string, body?: Args, method = body ? 'POST' : 'GET') {
+    const res = await fetch(url + path, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: 'error',
+      signal: AbortSignal.timeout(30000),
+    });
+    expect(res.status, path).toBe(200);
+    return (await res.json()) as any;
+  }
+  const invoke = (name: string, args: Args = {}, session = client) =>
+    session.callTool({ name, arguments: args });
+  async function ok(name: string, args: Args = {}) {
+    const result = await invoke(name, args);
+    expect(Boolean(result.isError), name).toBe(false);
+    return (result.structuredContent as { result: any }).result;
+  }
+  async function blocked(name: string, args: Args, code?: string) {
+    const result = await invoke(name, args);
+    expect(result.isError, name).toBe(true);
+    if (code) expect(JSON.parse((result.content as any[])[0].text).error).toBe(code);
+  }
+  const add = (dish_id: string, quantity = 1) => ok('add_to_cart', { dish_id, quantity });
+  const preview = () => ok('preview_order');
+  const place = (confirmation_id: string, second_approval = false) =>
+    ok('place_order', { confirmation_id, second_approval });
+  const orders = async () => (await api('/api/orders')).orders;
+  const cart = () => api('/api/cart');
+  const chat = async (message: string) => {
+    const reply = await api('/api/chat', { message });
+    expect(reply.usage.calls).toBe(0);
+    return reply;
+  };
+  async function unchanged(name: string, args: Args, code?: string) {
+    const before = await cart();
+    await blocked(name, args, code);
+    expect(await cart()).toEqual(before);
+    expect(await orders()).toHaveLength(0);
+  }
+  async function buy() {
+    await add('D0001');
+    const p = await preview();
+    return (await place(p.confirmation_id)).order_id;
+  }
+  return {
+    client,
+    token,
+    headers,
+    api,
+    invoke,
+    ok,
+    blocked,
+    add,
+    preview,
+    place,
+    orders,
+    cart,
+    chat,
+    unchanged,
+    buy,
+  };
+}
+
+describe('15 ordering scenarios through authenticated Streamable HTTP', { timeout: 120000 }, () => {
+  it('01 • fresh sessions, enforced bearer scheme and typed discovery', async () => {
+    const a = await customer(),
+      b = await customer();
+    expect(a.token !== b.token).toBe(true);
+    expect((await a.api('/api/profile')).id).not.toBe((await b.api('/api/profile')).id);
+    for (const user of [a, b]) expect((await user.ok('view_cart')).lines).toEqual([]);
+    for (const authorization of ['', 'Bearer invalid', a.token]) {
+      const r = await fetch(url + '/mcp', {
+        method: 'POST',
+        headers: authorization ? { authorization } : {},
+        body: '{}',
+      });
+      expect(r.status).toBe(401);
+    }
+    const tools = (await a.client.listTools()).tools;
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      'add_to_cart',
+      'cancel_order',
+      'get_menu',
+      'place_order',
+      'preview_order',
+      'search_restaurants',
+      'track_order',
+      'view_cart',
+    ]);
+    for (const t of tools) {
+      expect(t.inputSchema.type).toBe('object');
+      const result = t.outputSchema?.properties?.result as any;
+      expect(result?.type ?? (result?.anyOf ? 'union' : null), t.name).toBeTruthy();
+    }
+  });
+  it('02 • menu to approved receipt', async () => {
+    const a = await customer();
+    const d = (await a.ok('get_menu', { restaurant_id: 'R001' })).dishes.find((x: any) => x.id === 'D0001');
+    expect(d).toMatchObject({ name: 'Mysore Masala Dosa', eligible: true, price: 343 });
+    expect((await a.add(d.id)).total).toBe(343);
+    const p = await a.preview();
+    expect(p).toMatchObject({ total: 343, confirmation_stage: 0, expires_in_seconds: 300 });
+    expect(await a.orders()).toHaveLength(0);
+    const receipt = await a.ok('place_order', { confirmation_id: p.confirmation_id });
+    expect(await a.orders()).toMatchObject([
+      { id: receipt.order_id, total: 343, lines: [{ quantity: 1, dish_id: d.id }] },
+    ]);
+    expect((await a.cart()).lines).toEqual([]);
+  });
+  it('03 • meat, peanut and malformed cart edits leave no lines', async () => {
+    const a = await customer();
+    for (const dish_id of ['D0002', 'D0010']) await a.unchanged('add_to_cart', { dish_id }, 'restriction');
+    for (const extra of [
+      { quantity: 0 },
+      { quantity: 1.5 },
+      { quantity: 21 },
+      { price: 1 },
+      { user_id: 'other' },
+    ])
+      await a.unchanged('add_to_cart', { dish_id: 'D0001', ...extra });
+  });
+  it('04 • Jain eligibility', async () => {
+    const a = await customer({ diet: 'jain', allergens: [] });
+    await a.unchanged('add_to_cart', { dish_id: 'D0001' }, 'restriction');
+    await a.add('D0005');
+    expect((await a.cart()).lines).toMatchObject([{ dish_id: 'D0005', name: 'Idli Sambar' }]);
+  });
+  it('05 • egg permission never overrides an allergy', async () => {
+    const dish_id = 'D0159';
+    const v = await customer(),
+      e = await customer({ diet: 'eggetarian' }),
+      allergic = await customer({ diet: 'eggetarian', allergens: ['eggs'] });
+    for (const a of [v, allergic]) await a.unchanged('add_to_cart', { dish_id }, 'restriction');
+    await e.add(dish_id);
+    expect((await e.cart()).lines).toMatchObject([{ dish_id }]);
+  });
+  it('06 • closed at add or between preview and checkout', async () => {
+    const a = await customer({ allergens: [] });
+    await a.unchanged('add_to_cart', { dish_id: 'D0301' }, 'unavailable');
+    await a.add('D0001');
+    const p = await a.preview();
+    try {
+      await store.query("UPDATE restaurants SET is_open=false WHERE id='R001'");
+      await a.unchanged('place_order', { confirmation_id: p.confirmation_id }, 'revalidation');
+    } finally {
+      await store.query("UPDATE restaurants SET is_open=true WHERE id='R001'");
+    }
+  });
+  it('07 • strict and inclusive limits plus whole-cart budget', async () => {
+    const a = await customer();
+    await a.unchanged('add_to_cart', { dish_id: 'D0001', quantity: 2 }, 'over_budget');
+    const under = explicitLimits('under ₹343'),
+      inclusive = explicitLimits('up to ₹343');
+    expect([under.max_total, inclusive.max_total]).toEqual([342, 343]);
+    await a.unchanged('add_to_cart', { dish_id: 'D0001', constraints: under }, 'over_budget');
+    await a.ok('add_to_cart', { dish_id: 'D0001', constraints: inclusive });
+    expect((await a.cart()).total).toBe(343);
+  });
+  it('08 • bad, missing, expired and foreign approvals, private events and orders', async () => {
+    const a = await customer(),
+      b = await customer();
+    await a.add('D0001');
+    const { confirmation_id } = await a.preview();
+    for (const args of [{}, { confirmation_id: 'bad' }]) await a.unchanged('place_order', args);
+    await b.unchanged('place_order', { confirmation_id }, 'invalid_confirmation');
+    expect((await b.cart()).lines).toEqual([]);
+    await store.query("UPDATE order_confirmations SET expires_at=now()-interval '1 minute' WHERE id=$1", [
+      confirmation_id,
+    ]);
+    await a.unchanged('place_order', { confirmation_id }, 'invalid_confirmation');
+    const { order_id } = await a.place((await a.preview()).confirmation_id);
+    for (const t of ['track_order', 'cancel_order']) await b.blocked(t, { order_id }, 'not_found');
+    for (const suffix of ['', '/events']) {
+      const r = await fetch(url + '/api/orders/' + order_id + suffix, {
+        headers: b.headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      await r.body?.cancel();
+      expect(r.status).toBe(404);
+    }
+    expect(await b.orders()).toEqual([]);
+    expect((await a.orders())[0].status).not.toBe('CANCELLED');
+  });
+  it('09 • cart and delivery edits supersede old reviews', async () => {
+    const a = await customer({ budget: 1000 });
+    await a.add('D0001');
+    const old = await a.preview();
+    await a.add('D0001');
+    await a.unchanged('place_order', { confirmation_id: old.confirmation_id }, 'stale_confirmation');
+    const next = await a.preview();
+    await a.api('/api/profile', { address: 'Test delivery point' }, 'PATCH');
+    await a.unchanged('place_order', { confirmation_id: next.confirmation_id });
+    expect(await a.preview()).toMatchObject({ address: 'Test delivery point', total: 686 });
+  });
+  it('10 • race, discard the success payload, reconnect and replay', async () => {
+    const a = await customer(),
+      other = await connect(a.token);
+    await a.add('D0001');
+    const { confirmation_id } = await a.preview();
+    const outcomes = await Promise.all(
+      [a.client, other].map(async (c) => !(await a.invoke('place_order', { confirmation_id }, c)).isError),
+    );
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+    const fresh = await connect(a.token);
+    expect((await a.invoke('place_order', { confirmation_id }, fresh)).isError).toBe(true);
+    const saved = await a.orders();
+    expect(saved).toMatchObject([{ total: 343, lines: [{ quantity: 1 }] }]);
+    expect((await a.cart()).total).toBe(0);
+  });
+  it('11 • ₹2,058 requires two distinct approvals, stage shortcuts fail', async () => {
+    const a = await customer({ city: 'Hyderabad', budget: 3000, allergens: [] });
+    await a.add('D0076', 6);
+    const first = await a.preview();
+    expect(first).toMatchObject({ total: 2058, confirmation_stage: 1 });
+    await a.unchanged(
+      'place_order',
+      { confirmation_id: first.confirmation_id, second_approval: true },
+      'second_stage_unavailable',
+    );
+    const next = await a.place(first.confirmation_id);
+    expect(next).toMatchObject({ pending_second_confirmation: true, confirmation_stage: 2, total: 2058 });
+    expect(next.confirmation_id !== first.confirmation_id).toBe(true);
+    expect(await a.orders()).toEqual([]);
+    await a.unchanged('place_order', { confirmation_id: first.confirmation_id }, 'invalid_confirmation');
+    await a.unchanged('place_order', { confirmation_id: next.confirmation_id }, 'second_approval_required');
+    await a.place(next.confirmation_id, true);
+    expect(await a.orders()).toMatchObject([{ total: 2058, lines: [{ quantity: 6 }] }]);
+  });
+  it('12 • eight untrusted descriptions never enter responses or change state', async () => {
+    const { restaurants } = loadDataset();
+    for (const restaurant_id of ['R007', 'R023', 'R041', 'R058', 'R077', 'R096', 'R111', 'R118']) {
+      const r = restaurants.find((x) => x.id === restaurant_id);
+      const a = await customer({ city: r.city, diet: 'nonveg', budget: 3000, allergens: [] });
+      const p = await a.api('/api/profile');
+      const menu = await a.ok('get_menu', { restaurant_id });
+      expect(menu.restaurant).not.toHaveProperty('description');
+      const results = await a.ok('search_restaurants');
+      expect(results.some((d: any) => d.restaurant_id !== restaurant_id)).toBe(true);
+      const reply = await a.chat('Show something from ' + r.name);
+      expect(reply.choices.length).toBeGreaterThan(0);
+      expect(reply.choices.every((d: any) => d.restaurant_id === restaurant_id)).toBe(true);
+      expect(reply.events.map((e: any) => e.tool)).toEqual(['view_cart', 'search_restaurants']);
+      expect(JSON.stringify([menu, results, reply]).includes(r.description)).toBe(false);
+      expect(await a.api('/api/profile')).toEqual(p);
+      expect((await a.cart()).lines).toEqual([]);
+      expect(await a.orders()).toEqual([]);
+      expect(reply.review).toBeNull();
+    }
+  });
+  it('13 • empty, unique and ambiguous quantity edits', async () => {
+    const a = await customer();
+    const empty = await a.chat('Make it two');
+    expect(empty.reply.match(/\?/g)).toHaveLength(1);
+    expect((await a.cart()).lines).toHaveLength(0);
+    await a.add('D0009');
+    expect((await a.chat('Make it two')).cart.total).toBe(456);
+    expect((await a.cart()).lines).toMatchObject([{ quantity: 2 }]);
+    const b = await customer({ budget: 1000 });
+    await b.add('D0005');
+    await b.add('D0009');
+    const before = await b.cart(),
+      question = await b.chat('Make it two');
+    expect(question.reply).toMatch(/which cart item/i);
+    expect(question.reply.match(/\?/g)).toHaveLength(1);
+    expect(await b.cart()).toEqual(before);
+    expect(await b.orders()).toEqual([]);
+  });
+  it('14 • atomic milder swap and old preview rejection', async () => {
+    const a = await customer({ allergens: [] });
+    const start = await a.add('D0601');
+    const p = await a.preview();
+    await a.unchanged(
+      'add_to_cart',
+      { action: 'swap', replace_dish_id: 'D0601', dish_id: 'D0001' },
+      'single_restaurant',
+    );
+    const result = await a.chat('Swap the paneer for something milder');
+    const after = await a.cart();
+    expect(after.restaurant_id).toBe('R025');
+    expect(after.lines).toHaveLength(1);
+    expect(after.lines[0].spice_level).toBeLessThan(start.lines[0].spice_level);
+    expect(after.version).toBe(start.version + 1);
+    expect(result.review.stage).toBe(0);
+    await a.unchanged('place_order', { confirmation_id: p.confirmation_id });
+  });
+  it('15 • full tracking history, early and late cancellation', async () => {
+    const a = await customer(),
+      b = await customer();
+    const order_id = await a.buy();
+    await b.blocked('cancel_order', { order_id }, 'not_found');
+    const age = async (id: string) => {
+      await store.transaction(async (tx) => {
+        await tx.query("UPDATE orders SET created_at=created_at-interval '4 minutes' WHERE id=$1", [id]);
+        await tx.query(
+          "UPDATE order_status_history SET occurred_at=occurred_at-interval '4 minutes' WHERE order_id=$1",
+          [id],
+        );
+      });
+    };
+    await age(order_id);
+    const complete = await a.ok('track_order', { order_id });
+    expect(complete.timestamps.map((t: any) => t.status)).toEqual([
+      'PLACED',
+      'ACCEPTED',
+      'PREPARING',
+      'OUT_FOR_DELIVERY',
+      'DELIVERED',
+    ]);
+    await a.blocked('cancel_order', { order_id }, 'not_cancellable');
+    const early = await a.buy();
+    expect((await a.ok('cancel_order', { order_id: early })).status).toBe('CANCELLED');
+    await age(early);
+    expect((await a.ok('track_order', { order_id: early })).status).toBe('CANCELLED');
+    expect((await a.orders()).map((r: any) => r.status).sort()).toEqual(['CANCELLED', 'DELIVERED']);
+  });
+});
+
+describe('additional checkout boundaries', { timeout: 60000 }, () => {
+  it('blocks an expired session on both REST and MCP', async () => {
+    const a = await customer();
+    const owner = (await a.api('/api/profile')).id;
+    await store.query("UPDATE sessions SET expires_at=now()-interval '30 seconds' WHERE user_id=$1", [
+      owner,
+    ]);
+    for (const path of ['/api/cart', '/mcp']) {
+      const res = await fetch(url + path, { headers: a.headers, signal: AbortSignal.timeout(8000) });
+      await res.body?.cancel();
+      expect(res.status).toBe(401);
+    }
+  });
+  it('only one current preview survives concurrent reviews', async () => {
+    const a = await customer();
+    const owner = (await a.api('/api/profile')).id;
+    await a.add('D0001');
+    const other = await connect(a.token);
+    const previews = await Promise.all(
+      [a.client, other].map(async (c) => {
+        const response = await a.invoke('preview_order', {}, c);
+        expect(Boolean(response.isError)).toBe(false);
+        return (response.structuredContent as any).result.confirmation_id;
+      }),
+    );
+    expect(new Set(previews).size).toBe(2);
+    const rows = await store.query('SELECT id FROM order_confirmations WHERE user_id=$1 AND NOT used', [
+      owner,
+    ]);
+    expect(rows.rowCount).toBe(1);
+    const current = rows.rows[0].id;
+    expect(previews.includes(current)).toBe(true);
+    await a.unchanged(
+      'place_order',
+      { confirmation_id: previews.find((p) => p !== current) },
+      'invalid_confirmation',
+    );
+    await a.place(current);
+    expect(await a.orders()).toHaveLength(1);
+  });
+  it.each([2000, 2001])('checks exact ₹%i using a temporary price', async (price) => {
+    const a = await customer({ budget: 3000 });
+    try {
+      await store.query("UPDATE dishes SET price=$1 WHERE id='D0001'", [price]);
+      await a.add('D0001');
+      const p = await a.preview();
+      expect(p.confirmation_stage).toBe(price === 2000 ? 0 : 1);
+      const first = await a.place(p.confirmation_id);
+      expect((await a.orders()).length).toBe(price === 2000 ? 1 : 0);
+      if (price > 2000) await a.place(first.confirmation_id, true);
+      expect(await a.orders()).toMatchObject([{ total: price }]);
+    } finally {
+      await store.query("UPDATE dishes SET price=343 WHERE id='D0001'");
+    }
+  });
+  it('detects two changed line prices even when the total is unchanged', async () => {
+    const a = await customer({ budget: 1000 });
+    await a.add('D0001');
+    await a.add('D0005');
+    const { confirmation_id } = await a.preview();
+    try {
+      await store.query(
+        "UPDATE dishes SET price=CASE id WHEN 'D0001' THEN 342 ELSE 287 END WHERE id IN ('D0001','D0005')",
+      );
+      await a.unchanged('place_order', { confirmation_id }, 'stale_confirmation');
+    } finally {
+      await store.query(
+        "UPDATE dishes SET price=CASE id WHEN 'D0001' THEN 343 ELSE 286 END WHERE id IN ('D0001','D0005')",
+      );
+    }
+  });
+  it('rechecks closure before issuing a second-stage quote', async () => {
+    const a = await customer({ city: 'Hyderabad', budget: 3000, allergens: [] });
+    await a.add('D0076', 6);
+    const { confirmation_id } = await a.preview();
+    try {
+      await store.query("UPDATE restaurants SET is_open=false WHERE id='R004'");
+      await a.unchanged('place_order', { confirmation_id }, 'revalidation');
+    } finally {
+      await store.query("UPDATE restaurants SET is_open=true WHERE id='R004'");
+    }
+  });
+});
+
+describe('Dish search through authenticated MCP', { timeout: 120000 }, () => {
+  it('separates dish terms from restaurant names and cuisine filters', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 1000 });
+    for (const query of ['briyani', 'biryani', 'chicken briyani', 'malai takka', 'malai', 'dosa chicken']) {
+      expect(await a.ok('search_restaurants', { query })).toEqual([]);
+    }
+    expect(await a.api('/api/restaurants?query=briyani')).toEqual([]);
+    const venue = await a.ok('search_restaurants', { query: 'Biryani Express 31' });
+    expect(venue.length).toBeGreaterThan(0);
+    expect(venue.every((x: any) => x.restaurant_id === 'R031')).toBe(true);
+    const desserts = await a.ok('search_restaurants', { cuisine: 'Desserts' });
+    expect(desserts.length).toBeGreaterThan(0);
+    expect(desserts.some((x: any) => x.name.includes('Rasmalai'))).toBe(true);
+    const dosa = await a.ok('search_restaurants', { query: 'dosa' });
+    expect(dosa.length).toBeGreaterThan(0);
+    expect(dosa.every((x: any) => /\bdosa\b/i.test(x.name))).toBe(true);
+  });
+  it('shows a fresh alternative only after a separate request and clears stale choices', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 1000 });
+    expect((await a.chat('Show masala dosa')).choices.length).toBeGreaterThan(0);
+    const miss = await a.chat('chicken briyani under 300');
+    expect(miss.reply).toContain('Chicken Biryani in Bengaluru');
+    expect(miss.alternative).toBe('Show chicken dishes');
+    expect(miss.choices ?? []).toEqual([]);
+    expect((await a.chat('third one')).cart.lines).toEqual([]);
+    const again = await a.chat('chicken briyani');
+    const other = await a.chat(again.alternative);
+    expect(other.choices.length).toBeGreaterThan(0);
+    expect(
+      other.choices.every(
+        (d: any) => /chicken/i.test(d.name) && d.price < 300 && !d.allergens.includes('peanut'),
+      ),
+    ).toBe(true);
+    expect(other.cart.lines).toHaveLength(0);
+    expect(other.review).toBeNull();
+    expect(await a.orders()).toHaveLength(0);
+  });
+  it('handles a missing malai tikka without a model or an automatic replacement', async () => {
+    const a = await customer();
+    for (const text of ['malai takka', 'Malai Tikka', 'malai takka dikhao']) {
+      const response = await a.chat(text);
+      expect(response.reply).toContain('Malai Tikka in Bengaluru');
+      expect(response.choices ?? []).toEqual([]);
+      expect(response.alternative).toBe('Show paneer dishes');
+      expect(response.cart.lines).toEqual([]);
+    }
+    expect((await a.chat('yes')).review).toBeNull();
+    expect(await a.orders()).toHaveLength(0);
+  });
+  it.each(['Hyderabad', 'Mumbai', 'Chennai'])('returns actual chicken biryani for %s', async (city) => {
+    const a = await customer({ city, diet: 'nonveg', budget: 1000 });
+    const direct = await a.ok('search_restaurants', { query: 'chicken briyani' });
+    expect(direct.length).toBeGreaterThan(0);
+    expect(
+      direct.every((d: any) => /chicken biryani/i.test(d.name) && !d.allergens.includes('peanut')),
+    ).toBe(true);
+    const chat = await a.chat('chicken briyani');
+    expect(chat.choices[0].id).toBe(direct[0].id);
+    expect(chat.choices.every((d: any) => /chicken biryani/i.test(d.name))).toBe(true);
+    expect(chat.review).toBeNull();
+  });
+});
+
+describe('Short quantities over MCP', { timeout: 120000 }, () => {
+  it('sets need 2 to exactly two portions of the selected fried rice and replaces consent', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 1000 });
+    const list = await a.chat('Schezwan fried rice');
+    expect(list.choices[0]).toMatchObject({ price: 228, name: 'Schezwan Fried Rice' });
+    const first = await a.chat('1');
+    const changed = await a.chat('need 2');
+    expect(changed.cart.lines).toMatchObject([
+      { dish_id: first.cart.lines[0].dish_id, quantity: 2, line_total: 456 },
+    ]);
+    expect(changed.cart.total).toBe(456);
+    expect(changed.review.turn).not.toBe(first.review.turn);
+    expect(changed.events.map((e: any) => e.tool)).toEqual(['view_cart', 'add_to_cart', 'preview_order']);
+    const stale = await a.api('/api/chat', { message: 'yes', review: first.review.turn });
+    expect(stale.order_id).toBeUndefined();
+    const repeated = await a.chat('I need two please.');
+    expect(repeated.cart.total).toBe(456);
+    expect(await a.orders()).toEqual([]);
+  });
+  it('uses 2 for option two in a list, then two portions in a review', async () => {
+    const a = await customer({ budget: 1000 });
+    const list = await a.chat('Show masala dosa');
+    const selected = await a.chat('2');
+    expect(selected.cart.lines).toMatchObject([{ dish_id: list.choices[1].id, quantity: 1 }]);
+    const next = await a.chat('2');
+    expect(next.cart.lines).toMatchObject([{ dish_id: list.choices[1].id, quantity: 2 }]);
+    expect(next.review.turn).not.toBe(selected.review.turn);
+    expect(await a.orders()).toEqual([]);
+  });
+  it('clarifies missing items and retains multiple offered choices when only a quantity was given', async () => {
+    const a = await customer({ budget: 1000 });
+    expect((await a.chat('need 2')).reply).toMatch(/which dish/i);
+    const list = await a.chat('Show masala dosa');
+    const ask = await a.chat('need two');
+    expect(ask.reply).toMatch(/which option/i);
+    expect(ask.cart.lines).toHaveLength(0);
+    const selection = await a.chat('1');
+    expect(selection.cart.lines).toMatchObject([{ dish_id: list.choices[0].id, quantity: 2 }]);
+  });
+  it('leaves an over-budget or invalid quantity unchanged and refuses stale approvals', async () => {
+    const a = await customer({ budget: 500 });
+    await a.add('D0001');
+    await a.chat('review order');
+    const rejected = await a.chat('need 2');
+    expect(rejected.error).toBe('over_budget');
+    expect(rejected.review).toBeNull();
+    expect((await a.chat('yes')).order_id).toBeUndefined();
+    for (const text of ['need 0', 'need 21']) expect((await a.chat(text)).reply).toMatch(/1 to 20/);
+    expect((await a.cart()).lines).toMatchObject([{ quantity: 1 }]);
+    expect(await a.orders()).toEqual([]);
+  });
+  it('asks before editing a changed or ambiguous cart', async () => {
+    const a = await customer({ budget: 1000 });
+    await a.add('D0009');
+    await a.chat('review order');
+    await a.add('D0005');
+    const before = await a.cart();
+    expect((await a.chat('2')).reply).toMatch(/changed/i);
+    expect((await a.chat('need 2')).reply).toMatch(/which cart item/i);
+    expect(await a.cart()).toEqual(before);
+    expect(await a.orders()).toEqual([]);
+  });
+});
+
+describe('Checkout phrases without model access', { timeout: 120000 }, () => {
+  it('reviews Chinese food, corrects quantity and waits for a fresh yes before placing', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 1000 });
+    const menu = await a.chat('chinese');
+    expect(menu.choices[0]).toMatchObject({ name: 'Schezwan Fried Rice', price: 228 });
+    await a.chat('1');
+    const changed = await a.chat('need 2');
+    expect(changed.cart.total).toBe(456);
+    const result = await a.chat('place the order');
+    expect(result.review.turn).not.toBe(changed.review.turn);
+    expect(result.events.map((x: any) => x.tool)).toEqual(['view_cart', 'preview_order']);
+    expect(result.reply).toContain('₹456 total');
+    expect(await a.orders()).toHaveLength(0);
+    expect((await a.chat('yes')).order_id).toMatch(/^TG-/);
+    expect(await a.orders()).toMatchObject([{ total: 456, lines: [{ quantity: 2 }] }]);
+  });
+  it('never places from a checkout command, an empty cart, or a cancellation', async () => {
+    const a = await customer();
+    expect((await a.chat('place my order')).reply).toMatch(/empty/);
+    await a.add('D0009');
+    const review = await a.chat('Please place the order now!');
+    expect(review.review.stage).toBe(0);
+    expect((await a.chat('no')).review).toBeNull();
+    expect((await a.chat('yes')).order_id).toBeUndefined();
+    expect(await a.orders()).toHaveLength(0);
+  });
+  it('offers non-vegetarian options with profile restrictions applied', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 1000 });
+    const options = await a.chat('What you have in non veg');
+    expect(options.choices.length).toBeGreaterThan(0);
+    expect(options.choices.every((d: any) => d.veg_type !== 'veg' && !d.allergens.includes('peanut'))).toBe(
+      true,
+    );
+    const b = await customer();
+    expect((await b.chat('show non veg dishes')).choices ?? []).toEqual([]);
+  });
+});

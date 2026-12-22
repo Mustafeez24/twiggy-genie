@@ -1,0 +1,81 @@
+.micButton {
+  width: 39px;
+  height: 39px;
+  color: #933314;
+  background: #fff1e9;
+  border-radius: 50%;
+  flex: none;
+}
+.micButton:hover:not(:disabled) {
+  background: #ffe1d0;
+}
+.voicePane {
+  display: grid;
+  gap: 15px;
+  font-size: 14px;
+}
+.voicePane p,
+.listenRow {
+  color: #635951;
+}
+.voicePane p[role='alert'] {
+  color: #9d2b11;
+}
+.voicePane textarea {
+  resize: vertical;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  padding: 12px;
+  border: 1px solid #ddd6cd;
+  border-radius: 12px;
+  min-height: 96px;
+  width: 100%;
+}
+.voicePane label {
+  min-width: 0;
+}
+.voiceIcon {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  background: #ffede3;
+  border-radius: 50%;
+  color: #c13b0f;
+}
+.voiceIcon.recording {
+  background: #bc3210;
+  color: white;
+  box-shadow: 0 0 0 6px #ffede3;
+}
+.listenRow {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: -10px 0 5px 41px;
+  font-size: 13px;
+}
+.listenRow button {
+  color: #a43712;
+  min-height: 32px;
+  flex: none;
+}
+.localIdeas {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 15px;
+}
+.localIdeas button {
+  font-size: 13px;
+  color: #9a371a;
+  min-height: 32px;
+}
+.voiceBudget {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #635951;
+}

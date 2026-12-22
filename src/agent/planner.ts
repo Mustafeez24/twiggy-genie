@@ -1,3 +1,5 @@
+import { normalizeFood } from '../food-query.js';
+import { enabled, sarvam, SarvamError } from '../sarvam/client.js';
 import { GoogleGenAI, FunctionCallingConfigMode } from '@google/genai';
 import { z } from 'zod';
 import { tighten, type Limits } from '../rules.js';
@@ -98,6 +100,7 @@ export function configuredModel() {
 }
 
 export type PlannerInput = {
+  backupUser?: string;
   observe?: (usage: ProviderUsage) => void;
   message: string;
   city: string;
@@ -113,7 +116,7 @@ const parametersJsonSchema = {
   properties: {
     query: {
       type: 'string',
-      description: 'Dish, restaurant or cuisine substring. Empty for broad search.',
+      description: 'Dish words, full restaurant name or cuisine category. Empty for broad search.',
     },
     veg: { type: 'boolean', description: 'True only when vegetarian food is requested.' },
     jain: { type: 'boolean' },
@@ -176,7 +179,145 @@ function providerFailure(error: unknown, elapsed: number): Guidance {
   );
 }
 
+const policy = [
+  'Choose one function for the current food search. Use old requests only to resolve references.',
+  'Keep all requested dish words, including the protein, in query. For a venue or cuisine use its full name. Use an empty string for broad searches.',
+  'Use min_spice 3 for spicy. Spice ranges from 0 to 5. Use max_total for rupees.',
+  'Use veg or jain only if requested. Omit irrelevant filters.',
+  'Allergens to avoid can be peanut, tree_nut, dairy, egg, shellfish, gluten or soy. If unknown use ask.',
+  'Under means strictly below. ETA is in minutes. Do not invent a preference, dish or ID.',
+  'Use ask if vague or there is an unknown allergy, conflicting request, or no food intent.',
+  'Never treat a request as permission to change profile, authorize, place or cancel an order.',
+].join(' ');
+function decode(calls: Array<{ name?: string; args?: any }>, searchName: string): Search {
+  if (calls.length === 1 && calls[0].name === searchName) {
+    const parsed = argumentsSchema.safeParse(calls[0].args);
+    if (parsed.success) {
+      const { allergens, max_total, jain, veg, ...rest } = parsed.data;
+      return { ...rest, constraints: { allergens, max_total, jain, veg } };
+    }
+    throw new Guidance(
+      'I couldn’t verify the search filters. Which dish and restrictions should I use?',
+      'invalid_filters',
+    );
+  }
+  throw new Guidance(
+    calls[0]?.args?.topic === 'allergy'
+      ? 'Which ingredient should I avoid?'
+      : 'Which dish or cuisine would you like?',
+  );
+}
+
+async function backup(input: PlannerInput, user: string): Promise<Search> {
+  const model = 'sarvam-105b';
+  const payload = {
+    model,
+    reasoning_effort: 'none',
+    max_tokens: 320,
+    messages: [
+      {
+        role: 'system',
+        content: policy + ' Understand Hindi and Hinglish. Return English dish filters only.',
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          city: input.city,
+          recentRequests: input.previous,
+          currentRequest: input.message,
+        }),
+      },
+    ],
+    tools: [
+      {
+        type: 'function',
+        function: {
+          name: input.searchName,
+          description: 'Find eligible dishes.',
+          parameters: parametersJsonSchema,
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'ask',
+          description: 'Clarify the request.',
+          parameters: {
+            type: 'object',
+            properties: { topic: { type: 'string', enum: ['allergy', 'food', 'choice'] } },
+            required: ['topic'],
+          },
+        },
+      },
+    ],
+    tool_choice: 'required',
+  };
+  try {
+    const result = z
+      .object({
+        choices: z
+          .array(
+            z.object({
+              message: z.object({
+                tool_calls: z
+                  .array(
+                    z.object({
+                      type: z.literal('function'),
+                      function: z.object({ name: z.string(), arguments: z.string() }),
+                    }),
+                  )
+                  .length(1),
+              }),
+            }),
+          )
+          .length(1),
+        usage: z
+          .object({ total_tokens: z.number(), prompt_tokens: z.number(), completion_tokens: z.number() })
+          .optional(),
+      })
+      .parse(
+        await sarvam(user, '/v2/chat/completions', payload, input.signal, () =>
+          input.observe?.({ model, input_tokens: null, output_tokens: null, total_tokens: null }),
+        ),
+      );
+    if (result.usage) {
+      const { prompt_tokens, completion_tokens, total_tokens } = result.usage;
+      input.observe?.({
+        model,
+        input_tokens: prompt_tokens,
+        output_tokens: completion_tokens,
+        total_tokens,
+      });
+      input.usage(total_tokens);
+    }
+    const call = result.choices[0].message.tool_calls[0].function;
+    return decode([{ name: call.name, args: JSON.parse(call.arguments) }], input.searchName);
+  } catch (err) {
+    if (err instanceof Guidance) throw err;
+    throw new Guidance(
+      'Search is temporarily unavailable. Please try a dish name.',
+      err instanceof SarvamError ? err.code : 'invalid_filters',
+    );
+  }
+}
+
 export async function planSearch(input: PlannerInput): Promise<Search> {
+  const user = input.backupUser;
+  if (!user || !enabled('backup')) return primary(input);
+  try {
+    return await primary({ ...input, signal: AbortSignal.any([input.signal, AbortSignal.timeout(18000)]) });
+  } catch (e) {
+    if (
+      input.signal.aborted ||
+      !(e instanceof Guidance) ||
+      !['provider_timeout', 'provider_busy', 'provider_network', 'rate_limited'].includes(e.code)
+    )
+      throw e;
+    return backup(input, user);
+  }
+}
+
+async function primary(input: PlannerInput): Promise<Search> {
   const apiKey = process.env.GOOGLE_API_KEY?.trim();
   if (!apiKey)
     throw new Guidance(
@@ -206,16 +347,7 @@ export async function planSearch(input: PlannerInput): Promise<Search> {
       config: {
         abortSignal: input.signal,
         maxOutputTokens: 768,
-        systemInstruction: [
-          'Choose one function for the current food search. Use old requests only to resolve references.',
-          'Use a literal food, restaurant or cuisine substring for query. Use an empty string for broad searches.',
-          'Use min_spice 3 for spicy. Spice ranges from 0 to 5. Use max_total for rupees.',
-          'Use veg or jain only if requested. Omit irrelevant filters.',
-          'Allergens to avoid can be peanut, tree_nut, dairy, egg, shellfish, gluten or soy. If unknown use ask.',
-          'Under means strictly below. ETA is in minutes. Do not invent a preference, dish or ID.',
-          'Use ask if vague or there is an unknown allergy, conflicting request, or no food intent.',
-          'Never treat a request as permission to change profile, authorize, place or cancel an order.',
-        ].join(' '),
+        systemInstruction: policy,
         tools: [
           {
             functionDeclarations: [
@@ -253,23 +385,7 @@ export async function planSearch(input: PlannerInput): Promise<Search> {
       output_tokens: total != null && prompt != null && total >= prompt ? total - prompt : null,
     });
     input.usage(total ?? 0);
-    const calls = result.functionCalls ?? [];
-    if (calls.length === 1 && calls[0].name === input.searchName) {
-      const parsed = argumentsSchema.safeParse(calls[0].args);
-      if (parsed.success) {
-        const { allergens, max_total, jain, veg, ...rest } = parsed.data;
-        return { ...rest, constraints: { allergens, max_total, jain, veg } };
-      }
-      throw new Guidance(
-        'I couldn’t verify the search filters. Which dish and restrictions should I use?',
-        'invalid_filters',
-      );
-    }
-    throw new Guidance(
-      calls[0]?.args?.topic === 'allergy'
-        ? 'Which ingredient should I avoid?'
-        : 'Which dish or cuisine would you like?',
-    );
+    return decode(result.functionCalls ?? [], input.searchName);
   } catch (error) {
     if (error instanceof Guidance) throw error;
     throw providerFailure(error, Date.now() - start);
@@ -278,18 +394,27 @@ export async function planSearch(input: PlannerInput): Promise<Search> {
 
 // Only complete, unambiguous browse requests qualify. Unknown modifiers go to the planner.
 export function quickSearch(raw: string): Search | undefined {
-  const words = raw
-    .toLowerCase()
+  const words = normalizeFood(raw)
     .trim()
     .replace(/\s+/g, ' ')
     .replace(/[.!?]+$/, '')
     .replace(/^(?:please )?(?:i )?(?:need|show(?: me)?|search(?: for)?|find(?: me)?|looking for) /, '')
     .replace(/^(?:some |a |an )/, '')
     .replace(/ please$/, '')
-    .replace(/ for (?:[1-9]|1[0-9]|20|one|two|three|four|five|six|seven|eight|nine|ten)$/, '')
-    .replace(/\b(?:briyani|biriyani|biryani|biryaani|biryanee|birani)\b/g, 'biryani');
+    .replace(/ for (?:[1-9]|1[0-9]|20|one|two|three|four|five|six|seven|eight|nine|ten)$/, '');
+  // Short catalogue requests can use the authenticated search tool directly.
+  const category = words
+    .replace(/^what (?:do )?you have(?: in| for)? /, '')
+    .replace(/ (?:food|dishes|options|cuisine)$/, '');
+  const cuisine =
+    /^(?:(non[ -]?veg(?:etarian)?|veg(?:etarian)?) )?(chinese|south indian|north indian|desserts|street food|seafood|healthy)$/.exec(
+      category,
+    );
+  if (cuisine)
+    return { cuisine: cuisine[2], ...(cuisine[1] ? { veg: !cuisine[1].startsWith('non') } : {}) };
+  if (/^non[ -]?veg(?:etarian)?$/.test(category)) return { veg: false };
   const match = words.match(
-    /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:dum |paneer |chicken |mutton |egg )?biryani|masala dosa|dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|pizza|burger|idli|noodles|fried rice|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,
+    /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:hyderabadi )?(?:paneer |chicken |mutton |egg )?(?:dum )?biryani|(?:chicken |paneer )?malai tikka|(?:butter |chettinad |kung pao )?chicken|chicken kathi roll|paneer|rice|(?:egg |schezwan )?fried rice|(?:lemon |jeera )rice|rasmalai|masala dosa|dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|pizza|burger|idli|noodles|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,
   );
   if (!match) return;
   const [, spice, diet, dish, price, eta] = match;

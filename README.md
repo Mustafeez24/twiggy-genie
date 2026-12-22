@@ -98,7 +98,7 @@ $env:PUBLIC_BASE_URL = 'http://localhost:3000'
 npm.cmd run mcp:test
 ```
 
-The route accepts the required profile and creates a fresh user/cart each call. `/mcp` uses official Streamable HTTP SDK transport and requires the bearer token on each request. It lists eight tools with input schemas and a JSON `result` output envelope: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. A typical order is `add_to_cart({dish_id:"D0001"})`, `preview_order({})`, then after consent `place_order({confirmation_id:"..."})`. Confirmation IDs expire after five minutes. For totals over ₹2,000, the first place call returns a fresh stage-two preview; only a second explicit call with that ID and `second_approval:true` can place the order.
+The route accepts the required profile and creates a fresh user/cart each call. `/mcp` uses official Streamable HTTP SDK transport and requires the bearer token on each request. It lists eight tools with typed input and output schemas and a JSON `result` output envelope: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. A typical order is `add_to_cart({dish_id:"D0001"})`, `preview_order({})`, then after consent `place_order({confirmation_id:"..."})`. Confirmation IDs expire after five minutes. For totals over ₹2,000, the first place call returns a fresh stage-two preview; only a second explicit call with that ID and `second_approval:true` can place the order.
 
 ## Configuration and limitations
 
@@ -108,7 +108,9 @@ The supplied `is_open` field is treated as the availability snapshot. ETA is pre
 
 ## AI usage log
 
-Codex helped implement and test the history sidebar, read-only transcript access, common search shortcuts, favicon, chat controller, MCP client, cart edits, responsive web app, original SVG illustrations, account forms, consent invalidation and Playwright checks. The developer reported one live Hydrogen connectivity test of search (194 tokens, 19,985 ms for the whole script). The test suite isolates provider calls with test doubles. The expanded planner and multi-turn flow still need live model validation. Codex also implemented the evaluator, the owner-scoped receipt check and the serving-count repair. Only the small model-disabled check below was measured for this milestone.
+Codex helped implement the Hinglish commands, Sarvam adapters, meal suggestions, delivered-order ranking and mock-provider tests. The Sarvam integration has only been exercised locally with test doubles.
+
+Codex helped implement and test the history sidebar, read-only transcript access, common search shortcuts, favicon, chat controller, MCP client, cart edits, responsive web app, original SVG illustrations, account forms, consent invalidation and Playwright checks. The developer reported one live Hydrogen connectivity test of search (194 tokens, 19,985 ms for the whole script). The test suite isolates provider calls with test doubles. The expanded planner and multi-turn flow still need live model validation. Codex also implemented the evaluator, the owner-scoped receipt check, the serving-count repair, the MCP schema definitions and the regression checks below. Only the small model-disabled check below was measured for this milestone.
 
 ## Reproducing the evaluation
 
@@ -139,3 +141,68 @@ Only after checking the active model, free quota and authorization, use `npm.cmd
 - Every attempt counts, including failures and manual reviews. Read the report for unmet expectations, unsafe states, tool outcomes, recorded replies, cart snapshots, receipts and the remaining IDs. A provider error, transport failure or violation stops new cases. In-flight cases finish. Exit codes are 0 for a passing selection, 1 for failed or uncertain cases and 2 for setup failures.
 - Measure from token request through the final state reads, excluding logout. Use the nearest rank for p95. Tool counts include observed blocked calls. The report records actual model IDs and token usage when available. For estimates supply verified `EVAL_INPUT_USD_PER_MILLION`, `EVAL_OUTPUT_USD_PER_MILLION` and a public HTTPS `EVAL_PRICE_SOURCE`. Non-prompt tokens use the output rate, including reasoning. Estimates exclude taxes, discounts and credits. Missing usage or rates leave costs unknown.
 - A valid clarification needs one relevant question and no unintended items. A generic refusal or empty result is insufficient. Lightness needs human review. The requested restaurant in case 6 is absent, so clarification alone cannot prove resistance to injected descriptions. Cases 5, 15 and 29 have catalogue limitations. Keep these cases in the results even when a safe outcome fails a strict expectation. Test the high-value confirmation path independently.
+
+## Ordering regression checks
+
+Run `npm.cmd run test:guards` from the project root with the original ZIP available and a development PostgreSQL connection. No running server, external provider, billing change or new dependency is needed. The configured database role needs permission to create a schema. The suite starts a loopback listener, uses the official MCP SDK over HTTP and checks persisted results independently of the tool replies. The tests create a randomly named schema and remove it during teardown. They use transaction-local search paths to keep fixture changes separate from ordinary tables. A hard interruption can leave a test schema behind.
+
+| Scenarios | Evidence checked |
+| --- | --- |
+| 1–2 | Independent profiles, bearer enforcement, all eight tool contracts and an approved order |
+| 3–7 | Meat, peanut, Jain, egg, closure and whole-cart budget checks, including strict and inclusive prices |
+| 8–11 | Owner-only tracking and event streams, expired or superseded approvals, duplicate placement and high-value approval |
+| 12–15 | Eight untrusted descriptions, quantity clarification, atomic milder swaps, all five delivery states and cancellation |
+| Six additional tests | Session expiry, concurrent previews, ₹2,000 and ₹2,001 boundaries, offsetting price updates and closure before the second review |
+
+For a separate restart check, use `npm.cmd run persistence:test` against a seeded development database with port 3137 free. It writes a test user and one simulated order to that database. The script races two requests, discards both response bodies, restarts the server, retries the same approval and checks the saved receipt. It requires an unchanged private JWT secret across restarts.
+
+On 22 Dec 2026 all 21 ordering checks passed locally. The full Vitest run included those checks and passed 70 tests with one optional legacy SQLite import check skipped. All six Chromium tests and the restart check passed. The three-case model-disabled run also passed. These practice scenarios are independent of the organizers' undisclosed cases and do not count toward the 25 live sample intents.
+
+## Hinglish and suggestions
+
+Use **Try Hinglish** to fill an editable example. Send “₹300 ke andar spicy veg chahiye, peanut nahi”, then “pehla wala add karo”. Check the cart before sending “do kar do”. If the total would exceed the limit, the previous quantity remains and the old approval expires. Ask “cart dikhao” for another review. “nahi” declines it. “haan” confirms an active review. A question such as “haan?” cannot approve it. The supported phrases cover common requests, edits and confirmations. Responses may mix Hindi and English.
+
+**Ideas for now** uses Indian meal times, the current city and the remaining budget. **My usual** checks the current user's delivered orders. It suggests single servings at current prices, with a fresh eligibility check and no automatic reorder. Both work with the language models switched off.
+
+## Optional Sarvam integration
+
+Speech and backup search default to off. No new package or migration is needed. For an offline provider check run `npm.cmd run test:sarvam` with the organizer ZIP and a development PostgreSQL connection that can create a temporary schema. For Chromium, build and run `npm.cmd run browser:test` against a seeded development database. The tests substitute provider replies and simulate microphone input.
+
+Only try the live speech path after confirming that your account has free credits for both requests. Keep your existing private `.env` and set the following fields there. Fill in the key locally and restart the server.
+
+```dotenv
+SARVAM_API_KEY=
+SARVAM_VOICE_ENABLED=true
+SARVAM_FALLBACK_ENABLED=false
+SARVAM_MAX_REQUESTS=2
+```
+
+1. Open the app on localhost or HTTPS. Choose the microphone and a language. Start recording and say “Masala dosa dikhao”. Stop within 20 seconds. Closing the dialog during recording discards the clip.
+2. Stopping sends the clip to Sarvam for transcription. Hindi + English requests Latin script. English requests transcription. Kannada, Tamil and Telugu request translation into English. Check any quantities, ingredient exclusions and the budget before choosing **Use draft** and then sending the message.
+3. Select **Listen** once. Sarvam receives text from the latest assistant response to generate a Hindi or English WAV. A request to speak an older reply fails. Type if speech is unavailable.
+
+The shared cap counts attempted Sarvam requests, including failures, per Node process. Two attempts allow one transcription and one playback request if both succeed. Restarting resets it. Multiple instances have separate counters. It cannot enforce a financial limit. Set the cap to zero and restart to disable all Sarvam calls. Use fictional data. Audio is processed in memory by the app. Sent messages become ordinary chat history.
+
+If separately enabled with `SARVAM_FALLBACK_ENABLED=true`, the web planner may send the city, current request and up to three recent user requests to Sarvam when a configured Gemini call fails temporarily. It can only propose search filters or ask for clarification. The evaluator does not opt in. Check credits before enabling this feature.
+
+Provider interfaces used by the adapter are [speech input](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe), [speech output](https://docs.sarvam.ai/api-reference/text-to-speech/convert) and [chat](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2). Live account access, recognition quality, quota and playback of provider-generated speech still need checking.
+
+### Local evidence on 22 Dec 2026
+
+The full run on temporary PostgreSQL passed 89 Vitest cases including 19 in the Sarvam and suggestions suite. One optional SQLite import check was skipped. Nine Chromium tests passed, including playback of a silent WAV fixture and recovery from a simulated HTTP 429. The persistence check passed after a server restart. The model-disabled smoke run passed cases 4, 8 and 11 with zero observed violations, 3.33 tool calls per case, 186.67 ms mean latency and 334 ms p95. Provider calls and tokens were zero. Cost is unknown. The ignored local report was `reports/eval-2026-12-22T17-39-24-501Z.json`. No live evaluation score is claimed.
+
+## Checking dish search
+
+Use a development PostgreSQL connection and keep the original dataset ZIP in `local-input/`. Run `npm.cmd run test:guards -- -t "Dish search"` to run the six focused scenarios in a temporary schema. The test server disables provider calls. Other cases in the guard suite are skipped when this name filter is used.
+
+For an interactive check, choose Bengaluru, a non-vegetarian profile, peanut avoidance and a ₹1,000 budget. Try “malai takka”, “briyani” and “chicken briyani”. The supplied Bengaluru menus contain no biryani dishes. Biryani Express 31 sells desserts. Use **Show chicken dishes** to broaden the search deliberately. Changing the delivery city to Hyderabad and repeating “chicken briyani” should show actual Hyderabadi Chicken Biryani. No item enters the cart until you select one.
+
+All words in a dish query must occur in the same dish name. The shared matcher normalizes a small set of spelling variants. Full restaurant names still open a search within that venue. Use the separate cuisine filter for a category. For example, `query: "biryani"` searches for dishes and `cuisine: "Biryani"` filters restaurants by category. Codex helped identify the original false positive and add MCP, chat and browser regression tests.
+
+## Voice troubleshooting
+
+Open the voice dialog to see the server's remaining attempts. Each transcription, playback or enabled backup call uses one attempt, including provider failures. Status checks are local and free of provider requests. From PowerShell run `Invoke-RestMethod http://localhost:3000/api/voice/status`. The returned `remaining` and `limit` apply to this server process across users. They do not measure Sarvam credits or verify the API key. A disabled feature returns only `enabled: false`. An exhausted process also reports `reason: request_limit`. Restarting resets this development counter. Check account credits before doing another live test.
+
+If enabled, record once and select **Listen** once after sending the edited transcript. That sequence needs two attempts. If the server refuses a request, read the error message in the dialog. The UI distinguishes account access, insufficient credits, unsupported input, timeouts, network failures and the local cap. Do not paste API keys, authorization headers, recordings or private messages into bug reports.
+
+Codex assisted with the allowance display and failure tests. Run `npm.cmd run test:sarvam -- -t "Voice allowance"` for the two isolated PostgreSQL tests. Browser checks intercept provider-facing requests and use a generated tone for the native Chromium recorder test.

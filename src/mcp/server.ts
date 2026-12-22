@@ -1,3 +1,4 @@
+import { outputs } from './outputs.js';
 import { edit, constraints } from '../rules.js';
 import { CommerceError } from '../commerce-pg.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -5,10 +6,10 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { allTools } from '../commerce-pg.js';
 
-const specs: any = {
+const specs: Record<keyof typeof outputs, { description: string; inputSchema: unknown }> = {
   search_restaurants: {
     description:
-      'Find eligible dishes in the authenticated profile city. Filters combine on the same dish.',
+      'Find eligible dishes in the authenticated profile city. Use query for dish words or a complete venue name. Use cuisine for a category. Filters combine on the same dish.',
     inputSchema: {
       city: z.string().optional(),
       cuisine: z.string().optional(),
@@ -60,7 +61,7 @@ export async function handleMcp(req: any, res: any, userId: string) {
       {
         description: (spec as any).description,
         inputSchema: spec.inputSchema === edit ? edit : z.strictObject(spec.inputSchema as any),
-        outputSchema: { result: z.json() },
+        outputSchema: { result: outputs[name as keyof typeof outputs] },
       },
       (async (args: any) => {
         try {

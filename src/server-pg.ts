@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { pool, query, transaction } from './db.js';
 import * as commerce from './commerce-pg.js';
 import { handleMcp } from './mcp/server.js';
+import { installVoice } from './sarvam/voice.js';
 import { cities } from './preferences.js';
 import { chat, history, resetChat, invalidateReview } from './agent/chat.js';
 import { transcript } from './agent/archive.js';
@@ -30,7 +31,7 @@ async function issueToken(userId: string, lifetime = ttl) {
 }
 async function auth(req: any, res: any, next: any) {
   try {
-    const raw = req.headers.authorization?.replace(/^Bearer /, '');
+    const raw = /^Bearer +([^\s]+)$/i.exec(req.headers.authorization ?? '')?.[1];
     if (!raw) throw new Error();
     const claims = jwt.verify(raw, secret) as any;
     const s = await query('SELECT user_id FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>now()', [
@@ -54,6 +55,7 @@ function route(fn: (req: any) => Promise<any>) {
     }
   };
 }
+installVoice(app, auth);
 app.get('/api/health', async (_req, res) => {
   try {
     await query('SELECT 1');
@@ -310,19 +312,11 @@ app.post(
   auth,
   route((req) => resetChat(req.userId)),
 );
-app.all('/mcp', async (req: any, res: any) => {
+app.all('/mcp', auth, async (req: any, res) => {
   try {
-    const token = req.headers.authorization?.replace(/^Bearer /, '');
-    if (!token) throw new Error();
-    const claims = jwt.verify(token, secret) as any,
-      s = await query('SELECT user_id FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>now()', [
-        claims.jti,
-        claims.sub,
-      ]);
-    if (!s.rowCount) throw new Error();
-    await handleMcp(req, res, claims.sub);
+    await handleMcp(req, res, req.userId);
   } catch {
-    if (!res.headersSent) res.status(401).json({ error: 'unauthorized' });
+    if (!res.headersSent) res.status(500).json({ error: 'mcp_transport' });
   }
 });
 const port = Number(process.env.PORT ?? 3000);

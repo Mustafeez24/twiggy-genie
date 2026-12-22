@@ -1,3 +1,4 @@
+import { menuMatch } from './food-query.js';
 import { randomUUID } from 'node:crypto';
 import { pool, query, transaction } from './db.js';
 
@@ -124,6 +125,7 @@ export async function search(userId: string, f: any = {}) {
     `SELECT d.*,r.name restaurant_name,r.city,r.cuisine,r.lat restaurant_lat,r.lng restaurant_lng,r.is_open FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE r.city=$1 AND r.is_open=true`,
     [city],
   );
+  const matches = menuMatch(String(f.query ?? ''));
   const result = r.rows
     .filter(
       (d) =>
@@ -131,10 +133,7 @@ export async function search(userId: string, f: any = {}) {
         (!f.cuisine || d.cuisine.toLowerCase() === String(f.cuisine).toLowerCase()) &&
         Number(d.price) <= Math.min(p.budget, f.constraints?.max_total ?? Infinity) &&
         (!f.restaurant_id || d.restaurant_id === f.restaurant_id) &&
-        (!f.query ||
-          `${d.name} ${d.restaurant_name} ${d.cuisine}`
-            .toLowerCase()
-            .includes(String(f.query).toLowerCase())) &&
+        matches(d) &&
         (f.veg === undefined || (d.veg_type === 'veg') === f.veg) &&
         (f.max_price === undefined || Number(d.price) <= Number(f.max_price)) &&
         (f.min_rating === undefined || Number(d.rating) >= Number(f.min_rating)) &&
@@ -286,8 +285,8 @@ export async function preview(userId: string, extra: Limits = {}) {
   return transaction(async (tx) => {
     // Serialize against placement, then capture one consistent basket and profile.
     await tx.query('SELECT user_id FROM profiles WHERE user_id=$1 FOR SHARE', [userId]);
-    await tx.query('UPDATE order_confirmations SET used=true WHERE user_id=$1 AND used=false', [userId]);
     await tx.query('SELECT id FROM carts WHERE user_id=$1 FOR UPDATE', [userId]);
+    await tx.query('UPDATE order_confirmations SET used=true WHERE user_id=$1 AND used=false', [userId]);
     const p = await profile(userId, tx);
     const c = await getCart(userId, tx);
     const v = summarizeCart(c, p);
@@ -317,7 +316,7 @@ export async function preview(userId: string, extra: Limits = {}) {
     };
     await tx.query(
       `INSERT INTO order_confirmations(id,user_id,cart_version,profile_version,snapshot,stage,expires_at)
-      VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes')`,
+      VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '5 minutes')`,
       [id, userId, c.version, p.version, JSON.stringify(snapshot), stage],
     );
     return {
@@ -332,24 +331,69 @@ export async function preview(userId: string, extra: Limits = {}) {
 export async function place(userId: string, id: string, secondApproval = false) {
   const result = await transaction(async (tx) => {
     await tx.query('SELECT user_id FROM profiles WHERE user_id=$1 FOR SHARE', [userId]);
+    // Preview and placement take locks in the same order. A racing preview
+    // must see the previous one before it supersedes it.
+    const c = (await tx.query('SELECT * FROM carts WHERE user_id=$1 FOR UPDATE', [userId])).rows[0];
     const pr = (
       await tx.query('SELECT * FROM order_confirmations WHERE id=$1 AND user_id=$2 FOR UPDATE', [
         id,
         userId,
       ])
     ).rows[0];
-    if (!pr || pr.used || new Date(pr.expires_at).getTime() < Date.now())
+    if (!pr || pr.used)
       throw new CommerceError('invalid_confirmation', 'Preview is invalid, expired, or already used.');
-    const pRow = (
-        await tx.query(
-          'SELECT p.*,a.address,a.lat,a.lng,up.allergens FROM profiles p JOIN addresses a ON a.user_id=p.user_id JOIN user_preferences up ON up.user_id=p.user_id WHERE p.user_id=$1',
-          [userId],
-        )
-      ).rows[0],
-      p = { ...pRow, id: userId, budget: Number(pRow.budget), version: Number(pRow.version) } as Profile;
-    const c = (await tx.query('SELECT * FROM carts WHERE user_id=$1 FOR UPDATE', [userId])).rows[0];
-    if (Number(c.version) !== Number(pr.cart_version) || p.version !== Number(pr.profile_version))
-      throw new CommerceError('stale_confirmation', 'Cart or profile changed; create a new preview.');
+    const p = await profile(userId, tx);
+    const snap = pr.snapshot;
+    if (
+      Number(c.version) !== Number(pr.cart_version) ||
+      p.version !== Number(pr.profile_version) ||
+      p.address !== snap.address ||
+      p.city !== snap.city ||
+      c.restaurant_id !== snap.restaurant_id
+    )
+      throw new CommerceError('stale_confirmation', 'Cart or profile changed. Create a new preview.');
+
+    // Validate each quoted line even if two changes cancel out in the total.
+    // Lock the catalogue rows until the pending review or order commits.
+    const limits = tighten(c.constraints, snap.constraints ?? {});
+    const items = await tx.query(
+      `SELECT ci.quantity,d.id,d.name,d.price,d.allergens,d.veg_type,d.jain_friendly,r.is_open,r.city,r.id restaurant_id
+       FROM cart_items ci JOIN dishes d ON d.id=ci.dish_id JOIN restaurants r ON r.id=d.restaurant_id
+       WHERE ci.cart_id=$1 FOR SHARE OF d,r`,
+      [c.id],
+    );
+    let total = 0;
+    for (const d of items.rows) {
+      if (!d.is_open || d.city !== p.city || !eligible(d, p, limits))
+        throw new CommerceError('revalidation', 'Availability, delivery city or restrictions changed.');
+      const quote = snap.lines.find((line: { dish_id: string }) => line.dish_id === d.id);
+      if (
+        !quote ||
+        quote.name !== d.name ||
+        d.restaurant_id !== c.restaurant_id ||
+        quote.price !== d.price ||
+        quote.quantity !== d.quantity ||
+        quote.line_total !== d.price * d.quantity
+      )
+        throw new CommerceError('stale_confirmation', 'An item changed. Please review the cart again.');
+      total += Number(d.price) * Number(d.quantity);
+    }
+    if (
+      !items.rows.length ||
+      items.rows.length !== snap.lines.length ||
+      total !== Number(snap.total) ||
+      total > Math.min(p.budget, limits.max_total ?? Infinity)
+    )
+      throw new CommerceError(
+        'stale_confirmation',
+        'Cart amount or saved limit changed. Create a new preview.',
+      );
+    const consumed = await tx.query(
+      'UPDATE order_confirmations SET used=true WHERE id=$1 AND user_id=$2 AND NOT used AND expires_at>clock_timestamp() RETURNING id',
+      [id, userId],
+    );
+    if (!consumed.rowCount)
+      throw new CommerceError('invalid_confirmation', 'Preview is invalid, expired, or already used.');
     if (Number(pr.stage) === 1) {
       if (secondApproval)
         throw new CommerceError(
@@ -358,9 +402,8 @@ export async function place(userId: string, id: string, secondApproval = false) 
         );
       const snapshot = pr.snapshot,
         id2 = randomUUID();
-      await tx.query('UPDATE order_confirmations SET used=true WHERE id=$1', [id]);
       await tx.query(
-        "INSERT INTO order_confirmations(id,user_id,cart_version,profile_version,snapshot,stage,expires_at) VALUES($1,$2,$3,$4,$5,2,now()+interval '5 minutes')",
+        "INSERT INTO order_confirmations(id,user_id,cart_version,profile_version,snapshot,stage,expires_at) VALUES($1,$2,$3,$4,$5,2,clock_timestamp()+interval '5 minutes')",
         [id2, userId, c.version, p.version, JSON.stringify(snapshot)],
       );
       return {
@@ -374,25 +417,7 @@ export async function place(userId: string, id: string, secondApproval = false) 
     }
     if (Number(pr.stage) === 2 && !secondApproval)
       throw new CommerceError('second_approval_required', 'A separate second approval is required.');
-    const snap = pr.snapshot,
-      limits = tighten(c.constraints, snap.constraints ?? {}),
-      items = await tx.query(
-        'SELECT ci.quantity,d.id,d.name,d.price,d.allergens,d.veg_type,d.jain_friendly,r.is_open,r.city FROM cart_items ci JOIN dishes d ON d.id=ci.dish_id JOIN restaurants r ON r.id=d.restaurant_id WHERE ci.cart_id=$1',
-        [c.id],
-      );
-    let total = 0;
-    for (const d of items.rows) {
-      if (!d.is_open || d.city !== p.city || !eligible(d, p, limits))
-        throw new CommerceError('revalidation', 'Availability, delivery city or restrictions changed.');
-      total += Number(d.price) * Number(d.quantity);
-    }
-    if (total !== Number(snap.total) || total > Math.min(p.budget, limits.max_total ?? Infinity))
-      throw new CommerceError(
-        'stale_confirmation',
-        'Cart amount or saved limit changed; create a new preview.',
-      );
     const orderId = `TG-${randomUUID().slice(0, 8).toUpperCase()}`;
-    await tx.query('UPDATE order_confirmations SET used=true WHERE id=$1', [id]);
     await tx.query(
       "INSERT INTO orders(id,user_id,restaurant_id,total,status,address_snapshot) VALUES($1,$2,$3,$4,'PLACED',$5)",
       [orderId, userId, c.restaurant_id, total, snap.address],

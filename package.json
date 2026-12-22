@@ -10,6 +10,8 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:guards": "vitest run tests/guards.integration.test.ts --reporter=verbose",
+    "test:sarvam": "vitest run tests/sarvam.integration.test.ts --reporter=verbose",
     "test:watch": "vitest",
     "migrate": "node --import tsx scripts/migrate.ts",
     "migrate:sqlite": "node --import tsx scripts/migrate-sqlite.ts",

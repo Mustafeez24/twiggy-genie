@@ -224,9 +224,15 @@ describe('Common searches and follow-up choices during provider outages', () => 
     const a = await account(500);
     generate.mockRejectedValue({ name: 'TimeoutError' });
     const biryani = await a.chat('Need briyani');
-    expect(biryani.reply).toMatch(/Biryani/);
+    expect(biryani.reply).toContain('couldn’t find Biryani in Bengaluru');
+    expect(biryani.reply).not.toMatch(/Rasmalai|Brownie|Custard/);
     expect(biryani.cart.lines).toHaveLength(0);
-    expect(biryani.choices.every((d: any) => d.price <= 500 && d.veg_type === 'veg')).toBe(true);
+    expect(biryani.choices ?? []).toEqual([]);
+    const rice = await a.chat(biryani.alternative);
+    expect(rice.choices.length).toBeGreaterThan(0);
+    expect(
+      rice.choices.every((d: any) => /rice/i.test(d.name) && d.price <= 500 && d.veg_type === 'veg'),
+    ).toBe(true);
     const options = await a.chat('Show me spicy food');
     expect(options.choices).toHaveLength(3);
     expect(options.choices.every((d: any) => d.spice_level >= 3)).toBe(true);
@@ -320,4 +326,14 @@ it('records model failures as unknown token usage and makes the no-model option 
   const failed = await a.chat('suggest a light meal');
   expect(failed.usage).toMatchObject({ calls: 1, total_tokens: null });
   expect(failed.error).toBe('provider_busy');
+});
+
+it('does not add a dessert when a model loses the requested dish', async () => {
+  const a = await account();
+  generate.mockResolvedValueOnce(search({ query: 'Biryani Express 31' }));
+  const response = await a.chat('Order briyani');
+  expect(response.cart.lines).toEqual([]);
+  expect(response.review).toBeNull();
+  expect(response.reply).toContain('Biryani in Bengaluru');
+  expect(response.events.map((event: any) => event.tool)).toEqual(['view_cart', 'search_restaurants']);
 });
