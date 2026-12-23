@@ -1,3 +1,4 @@
+import { isDosaQuery } from '../food-query.js';
 import { mealWindow } from './suggestions.js';
 import { command, mixed, mixedSearch, localize } from './hinglish.js';
 import { randomUUID } from 'node:crypto';
@@ -414,7 +415,13 @@ export async function runTurn(input: Input) {
     // A named ingredient that is explicitly excluded deserves an explanation.
     // MCP still enforces every label on search, cart mutations and checkout.
     const subject = s.replace(/^(?:please )?(?:order|add|bring me|get me|i want)\s+(?:\d+\s+)?/, '');
-    const namedDish = combined?.query ?? groupDish?.query ?? quickSearch(subject)?.query;
+    const literalSearch = combined ?? groupDish ?? quickSearch(subject);
+    const namedDish = literalSearch?.query;
+    // An offline request like “I want onion dosa” is a browse, never an automatic cart edit.
+    const dosaBrowse =
+      input.noModel && wantsItem && !swap && !venue && namedDish && isDosaQuery(namedDish)
+        ? literalSearch
+        : undefined;
     const exclusions = tighten(limits, { allergens: user.allergens }).allergens ?? [];
     if (namedDish && !swap && !venue && !related) {
       const conflict = [
@@ -439,6 +446,7 @@ export async function runTurn(input: Input) {
     else if (groupDish) f = groupDish;
     else if (filtered) f = filtered;
     else if (direct) f = direct;
+    else if (dosaBrowse) f = dosaBrowse;
     else if (source && milder) {
       if (source.spice_level === 0)
         throw new Guidance('This is already at the mildest spice level. Which dish would you prefer?');
@@ -558,17 +566,14 @@ export async function runTurn(input: Input) {
     if (!options.length && f.query && !venue && !swap && !related && !usedBackup) {
       const name = f.query.trim().toLowerCase();
       const protein = user.diet === 'nonveg' && !limits.veg && /\bchicken\b/.test(name);
-      const alternative = protein
-        ? 'chicken'
-        : /\bpaneer\b/.test(name)
-          ? 'paneer'
-          : /\bbiryani\b/.test(name)
-            ? 'rice'
-            : /\bmalai tikka\b/.test(name)
-              ? 'paneer'
-              : undefined;
+      let alternative: string | undefined;
+      if (isDosaQuery(name)) alternative = 'dosa';
+      else if (protein) alternative = 'chicken';
+      else if (/\bpaneer\b/.test(name)) alternative = 'paneer';
+      else if (/\bbiryani\b/.test(name)) alternative = 'rice';
+      else if (/\bmalai tikka\b/.test(name)) alternative = 'paneer';
       if (alternative && name !== alternative && /^[a-z ]{1,48}$/.test(name)) {
-        const prompt = 'Show ' + alternative + ' dishes';
+        const prompt = alternative === 'dosa' ? 'Show other dosas' : 'Show ' + alternative + ' dishes';
         const display = name.replace(/\b[a-z]/g, (c) => c.toUpperCase());
         return {
           text:
@@ -607,7 +612,7 @@ export async function runTurn(input: Input) {
             ? ' with your ingredient restrictions. Which other dish should I check?'
             : ' and your current filters. Would you like a different dish?'),
       };
-    if (wantsItem && !venueOnly && !usedBackup && !usual && !filtered && !groupDish)
+    if (wantsItem && !venueOnly && !usedBackup && !usual && !filtered && !groupDish && !dosaBrowse)
       return edit(swap ? 'swap' : 'add', options[0].id, count, source?.dish_id);
     return {
       choicesVersion: cart.version,

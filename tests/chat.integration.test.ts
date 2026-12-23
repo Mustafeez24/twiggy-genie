@@ -34,7 +34,7 @@ async function account(budget = 1000, city = 'Bengaluru') {
 describe('Genie via authenticated Streamable HTTP MCP', () => {
   it('grounds suggestions, remembers a choice, edits on mixed yes, and places once', async () => {
     const a = await account();
-    const list = await a.chat('Show me Mysore Masala Dosa');
+    const list = await a.chat('Which restaurants have Mysore Masala Dosa?');
     expect(list.reply).toContain('Mysore Masala Dosa');
     expect(list.cart.lines).toEqual([]);
     const first = await a.chat('add the first one');
@@ -167,7 +167,8 @@ describe('Gemini search diagnostics and catalogue fallback', () => {
       status: 400,
       message: 'Invalid functionDeclarations schema PRIVATE_TOKEN',
     });
-    const result = await a.chat('Show me Mysore masala dosa');
+    // A size suffix still exercises the planner and the read-only fallback.
+    const result = await a.chat('Show me Mysore masala dosa regular');
     expect(result.error).toBe('provider_schema');
     expect(result.reply).toContain('Using direct catalogue search');
     expect(result.reply).not.toMatch(/HTTP 400|provider_schema/);
@@ -213,7 +214,7 @@ describe('Gemini search diagnostics and catalogue fallback', () => {
   it('asks for clarification on invalid arguments instead of ignoring a restriction', async () => {
     const a = await account();
     generate.mockResolvedValueOnce(search({ query: 'dosa', allergens: ['unknown'] }));
-    const result = await a.chat('Show me Mysore dosa');
+    const result = await a.chat('Which restaurants have Mysore dosa?');
     expect(result.error).toBe('invalid_filters');
     expect(result.events).toHaveLength(1);
   });

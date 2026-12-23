@@ -1,5 +1,13 @@
 # Progress
 
+## Dosa varieties · 23 December 2026 IST
+
+On the public service, MCP Inspector CLI 2.20.0 listed eight tools using Streamable HTTP and a fresh evaluator profile. In Bengaluru with a ₹500 vegetarian profile excluding peanuts, search returned 0 matches for “onion dosa”, 0 for “rava dosa” and 15 for “dosa”. The test session was signed out.
+
+The previous chat flow stopped after viewing the cart. The local fix recognises common dosa varieties and maps “rave” and “rawa” to “rava” in dosa searches. A missing variety offers a separate search. Tests check that the broader results respect limits, that old choices expire and that no substitute enters the cart automatically. Three mock-provider tests now use longer prompts to exercise the same planner and fallback assertions.
+
+Local verification passed typecheck, production build, 133 Vitest tests and 15 Chromium tests. One optional test was skipped. No live AI or speech requests were made.
+
 ## Public deployment · 23 December 2026 IST
 
 [Open Twiggy Genie](https://twiggy-genie-l3on.onrender.com) · [Source at 8f85210](https://github.com/Mustafeez24/twiggy-genie/tree/8f852104473cfe657e014a2fd1548656a271f21a) · [Repeat the checks](RELEASE.md#verify-the-actual-public-link)
@@ -16,7 +24,7 @@ These checks used disposable accounts and no Gemini or Sarvam calls. The 25-inte
 |---|---|---|---|---|
 | M1 Auth/data | `src/server-pg.ts`, `src/db.ts`, `migrations/001_initial.sql` | Neon integration covers evaluator, signup/login/profile/logout; typecheck passed | Public registration, saved preferences and login passed | Check future releases |
 | M2 Commerce | `src/commerce-pg.ts`, `scripts/seed.ts` | Seed and ordering scenarios passed | Public menu, price, filters and positive ETA passed | Check other cities |
-| M3 MCP | `src/mcp/server.ts`, `src/mcp/outputs.ts` | SDK discovered all eight tools over HTTP | Public SDK client passed all eight tools | Optional Inspector demo |
+| M3 MCP | `src/mcp/server.ts`, `src/mcp/outputs.ts` | SDK discovered all eight tools over HTTP | Public SDK checks passed. Inspector CLI listed all eight tools and ran searches. | Optional GUI demo |
 | M4 Agent | `src/agent/order.ts`, `src/agent/planner.ts` | Chat and consent tests passed | Public multi-turn checkout and refusal passed | Gemini disabled on Render |
 | M5 Guardrails | `src/commerce-pg.ts` | 55 guard checks passed | Public diet, allergy, budget and approval checks passed | Hidden cases unknown |
 | M6 Evaluation | `scripts/eval.ts`, `scripts/evaluation/` | 20/25 with models disabled, 3 failed, 2 for review | Pending | Verify quota and measure at least 25 cases |

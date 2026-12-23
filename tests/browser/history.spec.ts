@@ -116,7 +116,7 @@ test('need 2 updates a single reviewed line and requires fresh approval', async 
   await send('place the order');
   // Both previews show ₹456. Wait for the new turn to finish before declining.
   await expect(page.locator('.answer')).toHaveCount(4);
-  await expect(page.getByRole('button', {name:'No, keep cart'})).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'No, keep cart' })).toBeEnabled();
   await expect(page.locator('.answer').last()).toContainText('₹456 total');
   await expect(page.locator('.answer').last()).toContainText('Reply “yes”');
   await expect(page.locator('.tracker')).toHaveCount(0);
@@ -139,4 +139,23 @@ test('multiple suggestions create a single review with a combined total', async 
   await expect(page.locator('.tracker')).toHaveCount(0);
   await page.getByRole('button', { name: 'No, keep cart' }).click();
   await expect(page.locator('.answer').last()).toContainText('No order placed');
+});
+
+test('missing dosa varieties offer a separate search without adding a substitute', async ({ page }) => {
+  await page.goto('/');
+  const input = page.getByLabel('Message Genie');
+  for (const [request, variety] of [
+    ['rave dosa', 'Rava Dosa'],
+    ['onion dosa', 'Onion Dosa'],
+  ]) {
+    await input.fill(request);
+    await input.press('Enter');
+    await expect(page.locator('.answer').last()).toContainText(variety + ' in Bengaluru');
+    await expect(page.locator('.result')).toHaveCount(0);
+    await expect(page.locator('.approvals')).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: 'Show other dosas' }).click();
+  await expect(page.locator('.result').first()).toContainText('Masala Dosa');
+  await expect(page.locator('aside')).toContainText('Your cart is empty');
+  await expect(page.locator('.approvals')).toHaveCount(0);
 });

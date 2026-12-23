@@ -24,7 +24,7 @@ See [the measured results](#combined-food-filters-and-evaluation-with-providers-
 
 Implemented against Neon PostgreSQL: evaluator token issuance, password-hashed signup/login/logout, editable profile/address, catalogue filtering, menu eligibility, cart budget checks, single-use preview, staged high-value confirmation protocol, owner-scoped order lookup/cancellation, and eight official MCP SDK tools at `/mcp`. The SQLite catalogue, profiles, carts, orders and confirmations were imported read-only and the source file remains untouched. The optional original import check is separate from the fresh database tests.
 
-Genie uses an authenticated MCP client and a PostgreSQL conversation controller. The optional server-side Gemini search planner is disabled on this deployment. The demo UI streams tool events, reconciles the cart and asks for a separate confirmation. An authenticated order timeline shows simulated progress. The account and delivery preferences screens are implemented. The hosted checks used the official MCP TypeScript SDK. A separate Inspector demonstration and a Gemini-enabled evaluation remain pending.
+Genie uses an authenticated MCP client and a PostgreSQL conversation controller. The optional server-side Gemini search planner is disabled on this deployment. The demo UI streams tool events, reconciles the cart and asks for a separate confirmation. An authenticated order timeline shows simulated progress. The account and delivery preferences screens are implemented. The hosted checks used the official MCP TypeScript SDK. MCP Inspector CLI 2.20.0 also discovered all eight tools and queried the hosted catalogue on 23 December. The visual Inspector UI and a Gemini-enabled evaluation remain untested.
 
 ## Test access and delivery preferences
 
@@ -171,7 +171,13 @@ Variables: `PORT`, `DATABASE_URL`, optional `DATABASE_URL_DIRECT` for a direct N
 
 The supplied `is_open` field is treated as the availability snapshot. ETA is prep time plus `ceil(Haversine km * 60 / 25)`, with mean city restaurant coordinates as the evaluator fallback and max preparation time for one restaurant. Fees are zero in this prototype. Allergen decisions are catalogue-label checks, not guarantees against real-world cross-contact. Restaurant descriptions are excluded from agent context. External MCP clients remain responsible for the human step represented by their protocol call.
 
+## Dosa searches
+
+Try “rave dosa” or “onion dosa” in Bengaluru. The first query checks the full dish name, including the variety. The supplied catalogue has Masala Dosa and Mysore Masala Dosa. If the requested variety has no match, choose **Show other dosas** to run a new search with the same filters. Select a dish before reviewing the cart.
+
 ## AI usage log
+
+Codex traced the clarification loop, verified catalogue matches with MCP Inspector CLI, and added English and Hinglish search handling and regression tests. The public Inspector check ran against the previous deployment. The updated chat flow was tested locally.
 
 Codex helped reproduce the three-option request, implement atomic cart additions and a combined price button, and test it with PostgreSQL, MCP and Chromium. It also diagnosed the five-second timeouts in the first GitHub Actions run and changed the integration test server lifecycle.
 

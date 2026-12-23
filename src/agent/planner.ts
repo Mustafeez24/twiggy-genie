@@ -1,4 +1,4 @@
-import { normalizeFood } from '../food-query.js';
+import { isDosaQuery, normalizeFood } from '../food-query.js';
 import { enabled, sarvam, SarvamError } from '../sarvam/client.js';
 import { GoogleGenAI, FunctionCallingConfigMode } from '@google/genai';
 import { z } from 'zod';
@@ -429,10 +429,11 @@ export function quickSearch(raw: string): Search | undefined {
     };
   if (/^non[ -]?veg(?:etarian)?$/.test(category)) return { veg: false };
   const match = words.match(
-    /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:hyderabadi )?(?:paneer |chicken |mutton |egg )?(?:dum )?biryani|(?:chicken |paneer )?malai tikka|(?:butter |chettinad |kung pao )?chicken|chicken kathi roll|paneer|rice|(?:prawn|shrimp|chicken|fish) curry|(?:egg |schezwan )?fried rice|(?:lemon |jeera )rice|rasmalai|masala dosa|dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|chole bhature|pizza|burger|idli|noodles|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,
+    /^(?:(spicy|mild) )?(?:(vegetarian|veg|jain) )?(food|meal|something|(?:hyderabadi )?(?:paneer |chicken |mutton |egg )?(?:dum )?biryani|(?:chicken |paneer )?malai tikka|(?:butter |chettinad |kung pao )?chicken|chicken kathi roll|paneer|rice|(?:prawn|shrimp|chicken|fish) curry|(?:egg |schezwan )?fried rice|(?:lemon |jeera )rice|rasmalai|(?:[a-z]+ ){0,3}dosa|chilli paneer|hakka noodles|pav bhaji|pani puri|chole bhature|pizza|burger|idli|noodles|pasta|samosa|poha|paratha)(?: (?:under|below|within|up to) (?:₹|rs\.? ?|inr )?(\d{1,6})(?: rupees)?)?(?: (?:in|within) (\d{1,3}) (?:min|mins|minutes))?$/,
   );
   if (!match) return;
   const [, spice, diet, dish, price, eta] = match;
+  if (dish.endsWith('dosa') && !isDosaQuery(dish)) return;
   const broad = ['food', 'meal', 'something'].includes(dish);
   if (broad && !spice && !diet && !price && !eta) return;
   if (eta && !Number(eta)) return;

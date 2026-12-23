@@ -1,4 +1,4 @@
-import { normalizeFood } from '../food-query.js';
+import { isDosaQuery, normalizeFood } from '../food-query.js';
 import type { Search } from './planner.js';
 
 // Exact whole utterances only. Never classify an affirmative prefix as consent.
@@ -8,9 +8,7 @@ export function command(raw: string) {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .replace(/[.!।]+$/, '');
-  if (
-    /^(?:haan|han|हाँ|हां)(?:,? (?:ji|confirm(?: kar do| karo)?|order confirm karo|कन्फर्म करो))?$/.test(text)
-  )
+  if (/^(?:haan|han|हाँ|हां)(?:,? (?:ji|confirm(?: kar do| karo)?|order confirm karo|कन्फर्म करो))?$/.test(text))
     return 'yes';
   if (/^(?:haan,? )?(?:dobara|phir se) confirm(?: karo| kar do)?$/.test(text)) return 'yes again';
   if (/^(?:nahi|nahin|nhi|नहीं|mat karo|rehne do|cancel kar do)$/.test(text)) return 'no';
@@ -127,7 +125,8 @@ export function mixedSearch(raw: string): { message: string; filters?: Search; u
   const spicy = /\bspicy\b/.test(text);
   const broad = !food && (/\b(?:veg|vegetarian|jain|under|up to)\b/.test(text) || spicy);
   const known =
-    /^(?:masala dosa|dosa|(?:chicken |veg |paneer |egg |mutton )?biryani|(?:chicken |paneer )?malai tikka|rice|chicken|idli|pizza|burger|chole bhature|chilli paneer|pav bhaji|pani puri|hakka noodles|paneer)$/.test(
+    isDosaQuery(food) ||
+    /^(?:(?:chicken |veg |paneer |egg |mutton )?biryani|(?:chicken |paneer )?malai tikka|rice|chicken|idli|pizza|burger|chole bhature|chilli paneer|pav bhaji|pani puri|hakka noodles|paneer)$/.test(
       food,
     );
   return {

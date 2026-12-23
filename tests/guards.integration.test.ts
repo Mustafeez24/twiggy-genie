@@ -464,6 +464,57 @@ describe('additional checkout boundaries', { timeout: 60000 }, () => {
 });
 
 describe('Dish search through authenticated MCP', { timeout: 120000 }, () => {
+  it.each([
+    ['rave dosa', 'Rava Dosa'],
+    ['onion dosa', 'Onion Dosa'],
+    ['I want onion dosa', 'Onion Dosa'],
+    ['Mujhe rawa dosa dikhao', 'Rava Dosa'],
+    ['Show me onion rava dosa', 'Onion Rava Dosa'],
+  ])('searches the full variety for %s without silently substituting', async (message, dish) => {
+    const a = await customer();
+    const miss = await a.chat(message);
+    expect(miss.events.map((e: any) => e.tool)).toEqual(['view_cart', 'search_restaurants']);
+    expect(miss.reply).toContain(dish + ' in Bengaluru');
+    expect(miss.alternative).toBe('Show other dosas');
+    expect(miss.choices ?? []).toEqual([]);
+    expect(miss.cart.lines).toEqual([]);
+    expect(miss.review).toBeNull();
+    expect((await a.chat('yes')).order_id).toBeUndefined();
+    expect(await a.orders()).toHaveLength(0);
+  });
+
+  it('widens only the dosa variety after opt-in, keeping budget, ETA and restrictions', async () => {
+    const a = await customer();
+    const miss = await a.chat('Show onion dosa under ₹300 in 20 minutes without peanuts');
+    expect(miss.alternative).toBe('Show other dosas');
+    const list = await a.chat(miss.alternative);
+    expect(list.choices.length).toBeGreaterThan(0);
+    for (const d of list.choices) {
+      expect(d.name).toContain('Dosa');
+      expect(d.price).toBeLessThan(300);
+      expect(d.eta_minutes).toBeLessThanOrEqual(20);
+      expect(d.allergens).not.toContain('peanut');
+    }
+    expect(list.cart.lines).toEqual([]);
+    expect(list.review).toBeNull();
+    const selected = await a.chat('Add first');
+    expect(selected.cart.lines[0].dish_id).toBe(list.choices[0].id);
+    expect(selected.review).toBeTruthy();
+    expect(await a.orders()).toHaveLength(0);
+  });
+
+  it('finds Mysore Masala Dosa and clears prior choices after an unavailable variety', async () => {
+    const a = await customer();
+    const matches = await a.chat('I want Mysore masala dosa');
+    expect(matches.cart.lines).toEqual([]);
+    expect(matches.choices.length).toBeGreaterThan(0);
+    expect(matches.choices.every((d: any) => d.name.includes('Mysore Masala Dosa'))).toBe(true);
+    await a.chat('onion dosa');
+    expect((await a.chat('Add first')).cart.lines).toEqual([]);
+    expect((await a.chat('dosa without onion')).choices ?? []).toEqual([]);
+    expect(await a.orders()).toHaveLength(0);
+  });
+
   it('separates dish terms from restaurant names and cuisine filters', async () => {
     const a = await customer({ diet: 'nonveg', budget: 1000 });
     for (const query of ['briyani', 'biryani', 'chicken briyani', 'malai takka', 'malai', 'dosa chicken']) {
