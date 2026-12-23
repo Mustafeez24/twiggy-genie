@@ -70,6 +70,7 @@ const labels: Record<string, string> = {
 };
 export function mixedSearch(raw: string): { message: string; filters?: Search; unclear?: boolean } {
   let text = normalizeFood(raw)
+    .replace(/\bmasala do se(?= (?:dikhao|chahiye|batao)\b)/g, 'masala dosa')
     .replace(/(\d),(?=\d{3})/g, '$1')
     .replace(/\b([a-z]+),\s*(?=[a-z]+ (?:nahi|nahin|nhi|mat daalo)\b)/g, (s, item) =>
       Object.hasOwn(labels, item) ? item + ' aur ' : s,

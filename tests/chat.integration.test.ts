@@ -14,6 +14,7 @@ const search = (args: object) => ({
   usageMetadata: { totalTokenCount: 90 },
 });
 beforeEach(() => {
+  vi.stubEnv('TWIGGY_ENABLE_GEMINI', 'true');
   vi.stubEnv('GOOGLE_API_KEY', 'test-double');
   generate.mockReset().mockResolvedValue(search({ query: 'Mysore Masala Dosa' }));
 });
@@ -337,4 +338,43 @@ it('does not add a dessert when a model loses the requested dish', async () => {
   expect(response.review).toBeNull();
   expect(response.reply).toContain('Biryani in Bengaluru');
   expect(response.events.map((event: any) => event.tool)).toEqual(['view_cart', 'search_restaurants']);
+});
+
+it('reports provider-disabled status and refuses to label an offline session as live', async () => {
+  const a = await account();
+  const old = process.env.TWIGGY_NO_MODEL;
+  try {
+    process.env.TWIGGY_NO_MODEL = '1';
+    const ready = await a.get('/api/ready');
+    expect(ready.body.model_enabled).toBe(false);
+    const result = await a
+      .post('/api/chat', { message: 'Do you have rasmalai?' })
+      .set('X-Twiggy-Require-Model', 'gemini-sample');
+    expect(result.status).toBe(409);
+    expect(result.body.error).toBe('provider_disabled');
+    expect((await a.get('/api/chat/history')).body.messages).toEqual([]);
+    expect(generate).not.toHaveBeenCalled();
+  } finally {
+    if (old === undefined) delete process.env.TWIGGY_NO_MODEL;
+    else process.env.TWIGGY_NO_MODEL = old;
+  }
+});
+
+it('counts provider attempts before dispatch, rejecting exhausted or invalid allowances', async () => {
+  const { requestBudget } = await import('../src/agent/provider-budget.js');
+  const a = requestBudget('2');
+  expect([a.take(), a.take(), a.take(), a.available()]).toEqual([true, true, false, false]);
+  for (const value of [undefined, '0', '-1', 'no', '', '2.5'])
+    expect(requestBudget(value).take()).toBe(false);
+});
+
+it('recovers a conversational browse after a timeout without allowing an edit', async () => {
+  const a = await account();
+  generate.mockRejectedValueOnce({ name: 'TimeoutError' });
+  const answer = await a.chat('Do you have rasmalai?');
+  expect(answer.error).toBe('provider_timeout');
+  expect(answer.choices[0].name).toContain('Rasmalai');
+  expect(answer.cart.lines).toHaveLength(0);
+  expect(answer.review).toBeNull();
+  expect(answer.usage.calls).toBe(1);
 });

@@ -18,8 +18,8 @@ if (
 export default defineConfig({
   testDir: './tests/browser',
   outputDir: 'reports/release-browser',
-  testMatch: ['account.spec.ts', 'voice.spec.ts'],
-  grep: /(?:checkout and consent at|register, edit budget|Hinglish works with all providers off)/,
+  testMatch: ['account.spec.ts', 'voice.spec.ts', 'history.spec.ts'],
+  grep: /(?:checkout and consent at|register, edit budget|Hinglish works with all providers off|missing dosa varieties|a restaurant switch is explicit)/,
   workers: 1,
   timeout: 180000,
   expect: { timeout: 30000 },

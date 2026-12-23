@@ -217,6 +217,9 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
     constraints,
     additional_items = [],
   } = parsed.data;
+  const switching = action === 'switch_restaurant';
+  if (switching && (expected_version == null || replace_dish_id))
+    throw new CommerceError('invalid_edit', 'Switching restaurants requires the current cart version.');
   if (additional_items.length && (action !== 'add' || replace_dish_id))
     throw new CommerceError('invalid_edit', 'Multiple dishes can only be added together.');
   const requested = [{ dish_id: dishId, quantity }, ...additional_items];
@@ -233,7 +236,9 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
     const previous = current.lines.find(
       (l: any) => l.dish_id === (action === 'swap' ? replace_dish_id : dishId),
     );
-    if (action !== 'add' && !previous)
+    if (switching && !cart.restaurant_id)
+      throw new CommerceError('missing_item', 'The cart is empty. Use a normal addition.');
+    if (!switching && action !== 'add' && !previous)
       throw new CommerceError('missing_item', 'Choose an item already in the cart.');
     if (action === 'swap' && (!replace_dish_id || dishId === replace_dish_id))
       throw new CommerceError('invalid_swap', 'Choose a different replacement dish.');
@@ -250,7 +255,12 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
         'SELECT d.*,r.is_open,r.city FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE d.id=ANY($1::text[]) ORDER BY d.id FOR SHARE OF d,r',
         [ids],
       );
-      const lines = current.lines.filter((l: any) => action !== 'swap' || l.dish_id !== replace_dish_id);
+      if (switching && rows[0]?.restaurant_id === restaurant)
+        throw new CommerceError('invalid_edit', 'This dish is already at the current restaurant.');
+      if (switching) restaurant = null;
+      const lines = switching
+        ? []
+        : current.lines.filter((l: any) => action !== 'swap' || l.dish_id !== replace_dish_id);
       const retained = lines.filter((l: any) => !ids.includes(l.dish_id));
       if (retained.some((l: any) => !l.is_open || l.city !== p.city || !eligible(l, p, merged)))
         throw new CommerceError(
@@ -285,6 +295,8 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
           'over_budget',
           `Cart would total ₹${total}, above your ₹${limit} limit. ${current.lines.length ? 'Your cart is unchanged. Choose “Review order” to see it again or reduce the quantity.' : 'Your cart is still empty. Try a cheaper dish or a smaller quantity.'}`,
         );
+      // Delete only after validating every new line, under the same cart lock.
+      if (switching) await tx.query('DELETE FROM cart_items WHERE cart_id=$1', [cart.id]);
       await tx.query(
         `INSERT INTO cart_items(cart_id,dish_id,quantity)
         SELECT $1, item.id, item.qty FROM unnest($2::text[], $3::smallint[]) AS item(id,qty)

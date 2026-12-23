@@ -1,3 +1,4 @@
+import { geminiBudget } from './provider-budget.js';
 import { isDosaQuery, normalizeFood } from '../food-query.js';
 import { enabled, sarvam, SarvamError } from '../sarvam/client.js';
 import { GoogleGenAI, FunctionCallingConfigMode } from '@google/genai';
@@ -205,7 +206,11 @@ function decode(calls: Array<{ name?: string; args?: any }>, searchName: string)
     const parsed = argumentsSchema.safeParse(calls[0].args);
     if (parsed.success) {
       const { allergens, max_total, jain, veg, ...rest } = parsed.data;
-      return { ...rest, constraints: { allergens, max_total, jain, veg } };
+      return {
+        ...rest,
+        ...(veg !== undefined ? { veg } : {}),
+        constraints: { allergens, max_total, jain, veg },
+      };
     }
     throw new Guidance(
       'I couldn’t verify the search filters. Which dish and restrictions should I use?',
@@ -342,11 +347,12 @@ async function primary(input: PlannerInput): Promise<Search> {
       vertexai: false,
       httpOptions: {
         baseUrl: 'https://generativelanguage.googleapis.com',
-        timeout: 40000,
+        timeout: 14000,
         retryOptions: { attempts: 1 },
       },
     });
     const model = configuredModel();
+    if (!geminiBudget.take()) throw new Guidance('Model allowance reached. Try a dish name.', 'rate_limited');
     input.observe?.({ model, input_tokens: null, output_tokens: null, total_tokens: null });
     const result = await ai.models.generateContent({
       model,
@@ -356,7 +362,7 @@ async function primary(input: PlannerInput): Promise<Search> {
         currentRequest: input.message,
       }),
       config: {
-        abortSignal: input.signal,
+        abortSignal: AbortSignal.any([input.signal, AbortSignal.timeout(14000)]),
         maxOutputTokens: 768,
         systemInstruction: policy,
         tools: [

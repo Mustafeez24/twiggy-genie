@@ -1,5 +1,15 @@
 # Progress
 
+## Release candidate based on 37dff25 · 23 December 2026 IST
+
+- M2–M4 now support restaurant-specific menu questions, conversational dish searches, narrower follow-ups, expired-list checks and a separate approval to replace the basket. M5 validates the entire replacement inside one PostgreSQL transaction. The eight tool names are unchanged.
+- A fresh application of the patch passed typecheck, build and 145 Vitest tests including all 70 guard tests. One optional private SQLite import check was skipped. All 16 browser scenarios passed. Restart and replay checks passed. The release subset passed 8 API and MCP groups and 6 browser scenarios locally. Local fixtures accepted a matching revision and rejected a mismatched revision before creating users.
+- M6 passed 3/3 smoke cases. Of the first 25 supplied requests, 20 passed, 3 failed and 2 require review. No constraint violation was detected. See the [benchmark](../README.md#combined-food-filters-and-evaluation-with-providers-disabled). External providers and voice stayed disabled.
+- The earlier public checks below remain historical. A new public check found the correct seed counts and voice off. “Onion dosa” and “Do you have rasmalai?” still returned the generic clarification. Deploy the reviewed commit manually and follow [the release procedure](RELEASE.md). Live model access, quota, restart recovery on the host and availability through 31 January remain unverified.
+
+
+Suggested commit — `feat: improve menu follow-ups, guard restaurant switches and verify deployed revisions`.
+
 ## Dosa varieties · 23 December 2026 IST
 
 On the public service, MCP Inspector CLI 2.20.0 listed eight tools using Streamable HTTP and a fresh evaluator profile. In Bengaluru with a ₹500 vegetarian profile excluding peanuts, search returned 0 matches for “onion dosa”, 0 for “rava dosa” and 15 for “dosa”. The test session was signed out.
@@ -26,8 +36,8 @@ These checks used disposable accounts and no Gemini or Sarvam calls. The 25-inte
 | M2 Commerce | `src/commerce-pg.ts`, `scripts/seed.ts` | Seed and ordering scenarios passed | Public menu, price, filters and positive ETA passed | Check other cities |
 | M3 MCP | `src/mcp/server.ts`, `src/mcp/outputs.ts` | SDK discovered all eight tools over HTTP | Public SDK checks passed. Inspector CLI listed all eight tools and ran searches. | Optional GUI demo |
 | M4 Agent | `src/agent/order.ts`, `src/agent/planner.ts` | Chat and consent tests passed | Public multi-turn checkout and refusal passed | Gemini disabled on Render |
-| M5 Guardrails | `src/commerce-pg.ts` | 55 guard checks passed | Public diet, allergy, budget and approval checks passed | Hidden cases unknown |
-| M6 Evaluation | `scripts/eval.ts`, `scripts/evaluation/` | 20/25 with models disabled, 3 failed, 2 for review | Pending | Verify quota and measure at least 25 cases |
+| M5 Guardrails | `src/commerce-pg.ts` | 70 candidate guard checks passed | Public diet, allergy, budget and approval checks passed | Hidden cases unknown |
+| M6 Evaluation | `scripts/eval.ts`, `scripts/evaluation/` | 20/25 with models disabled, 3 failed, 2 for review | Pending | Separate model run after quota and authorization |
 | G1 trace | `src/agent/chat.ts`, `src/web/main.tsx` | Local streamed tool events and answer lines | Public tool trace and NDJSON frames verified | Per-frame latency unmeasured |
 | G2 suggestions | `src/agent/suggestions.ts` | Owner isolation and eligibility checks passed | Pending | Try after simulated delivery |
 | G3 SSE | `src/order-stream.ts`, `src/web/OrderTracker.tsx` | Lifecycle and restart passed | Public SSE event and tracker reload passed | Test a controlled host restart separately |

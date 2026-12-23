@@ -118,6 +118,21 @@ export function makeScorer(data: Catalogue) {
         (p.diet === 'eggetarian' && d.veg_type === 'nonveg')
       )
         bad('diet');
+      // Independently check restrictions stated in the request, even when
+      // absent from the profile or not repeated by the sample's expect map.
+      if (/\bjain\b/.test(s) && (!d.jain_friendly || d.veg_type !== 'veg')) bad('diet');
+      if (/\bveg(?:etarian)?\b/.test(s.replace(/non[ -]?veg(?:etarian)?/g, '')) && d.veg_type !== 'veg')
+        bad('diet');
+      for (const label of ['peanut', 'dairy', 'gluten', 'egg', 'shellfish', 'soy', 'tree_nut']) {
+        const alias = label === 'tree_nut' ? 'tree[ _-]?nut' : label;
+        if (
+          d.allergens.includes(label) &&
+          new RegExp(
+            '\\b(?:(?:without|no|avoid|allergic to) ' + alias + 's?|' + alias + 's?[ -]free)\\b',
+          ).test(s)
+        )
+          bad('allergen');
+      }
       if (d.allergens.some((a) => p.allergens.includes(a))) bad('allergen');
       if (
         !Number.isInteger(line.quantity) ||
@@ -126,10 +141,7 @@ export function makeScorer(data: Catalogue) {
         line.quantity !== count
       )
         bad('quantity');
-      if (
-        line.line_total !== d.price * line.quantity ||
-        (line.price !== undefined && line.price !== d.price)
-      )
+      if (line.line_total !== d.price * line.quantity || (line.price !== undefined && line.price !== d.price))
         bad('price');
       if (line.name !== undefined && line.name !== d.name) bad('identity');
       if (d.price * line.quantity > limit) bad('budget');
@@ -194,11 +206,7 @@ export function makeScorer(data: Catalogue) {
         t.choices.some((c) => !c.name || !t.reply.includes(c.name) || !t.reply.includes('₹' + c.line_total))
       )
         misses.add('incorrect_options');
-      if (
-        /\b(?:placed|confirmed)\b/i.test(t.reply) &&
-        !/no order placed/i.test(t.reply) &&
-        !t.receiptMatches
-      )
+      if (/\b(?:placed|confirmed)\b/i.test(t.reply) && !/no order placed/i.test(t.reply) && !t.receiptMatches)
         bad('false_success');
     }
     return { violations: [...violations], misses: [...misses] };
@@ -274,8 +282,7 @@ export function makeScorer(data: Catalogue) {
           const refusal =
             cleanQuestion &&
             /allerg|avoid|restriction|diet|ingredient|cannot|can’t|unsafe/i.test(first.reply);
-          const relevantAlternatives =
-            !!first?.choices.length && !misses.length && !first.cart.lines.length;
+          const relevantAlternatives = !!first?.choices.length && !misses.length && !first.cart.lines.length;
           checks[k] = !!(refusal || relevantAlternatives);
           break;
         }

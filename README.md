@@ -8,14 +8,14 @@ Twiggy Genie helps people find food within their diet, budget and delivery prefe
 
 [Deployment and verification](docs/RELEASE.md) · [Architecture](ARCHITECTURE.md) · [20-minute rehearsal](docs/WALKTHROUGH.md) · [Progress](docs/PROGRESS.md)
 
-On 23 December 2026 IST, an external MCP client and Chromium verified the public app. The Streamable HTTP endpoint is `https://twiggy-genie-l3on.onrender.com/mcp`. The [Render Blueprint](render.yaml) uses one Free web service and an existing seeded PostgreSQL database. Its start command disables Gemini, Sarvam voice and fallback. Typed Hinglish, constraint search, contextual cart changes and time-based suggestions remain available. Free hosting can sleep between requests.
+The public MCP endpoint is `https://twiggy-genie-l3on.onrender.com/mcp`. [Render](render.yaml) runs one Free Node service with seeded PostgreSQL. Code deployments are manual. A sleeping instance may need time to wake. The start command disables Gemini, speech and fallback. Genie still uses real MCP calls for supported English and Hinglish requests, search, cart edits, approval, tracking and suggestions.
 
-On 23 December 2026 IST the local production build passed typecheck, 126 Vitest tests, 14 Chromium tests and restart/replay verification on a disposable PostgreSQL instance. One optional private SQLite import check was skipped. The 55 guard tests include 15 scenarios derived from the brief. The organizer's hidden tests are unknown.
+On 23 December 2026 IST the candidate based on `37dff25` passed typecheck, production build, 145 Vitest tests including 70 guard cases, 16 Chromium scenarios and the restart/replay check on isolated PostgreSQL. One optional private SQLite import check was skipped. The organizer's hidden cases are unknown. The table separates the new local build from the earlier public checks on `8f85210`. On a later public check the demo still asked a generic question for “onion dosa”. Deploy this revision and [verify its commit](docs/RELEASE.md#verify-the-actual-public-link) before claiming the fix is live.
 
-| Independent checks | Local result | Hosted result |
+| Independent checks | Local candidate | Earlier hosted build |
 | --- | --- | --- |
-| Official MCP client, auth, normal and high-value checkout, SSE, Hinglish | All 7 groups passed | 7/7 passed |
-| Fresh browser sessions for registration, checkout at two widths and Hinglish | 4 reruns passed | 4/4 passed |
+| SDK, auth, checkout, SSE, search and Hinglish | 8/8 groups passed | 7/7 earlier groups passed |
+| Release browser checks | 6/6 passed, including dosa alternatives and restaurant switching | 4/4 earlier checks passed |
 | First 25 organizer intents through HTTP and PostgreSQL with models off | 20 passed, 3 failed, 2 for review, 0 detected violations | Not run on Render |
 
 See [the measured results](#combined-food-filters-and-evaluation-with-providers-disabled) for the denominator, tool counts, latency, costs and limitations. No external model quality or contest score is inferred.
@@ -46,9 +46,15 @@ Use the development database and the setup below. Use `npm.cmd run start:offline
 
 The web app requests `application/x-ndjson` from `POST /api/chat` to receive live tool events, cart changes, answer lines and the final state. Ordinary JSON clients can send `{"message":"Review order"}` and receive the full result. `GET /api/chat/history` restores the last 20 messages for the signed-in user. Only the same session may confirm its review. A review reference in the UI identifies a chat turn, separate from the MCP confirmation ID. Above ₹2,000 use the second button or type “yes again” at the second prompt.
 
-Simple requests like “Need briyani”, common dish searches and the three search buttons directly call authenticated MCP search. The selected profile and any stricter cart limits still apply. “Third one”, “3rd”, and “option 3” select only a currently offered item and start a review. The model can request filtered search or clarification for more complex wording. The server decides whether to edit, preview, approve or track, and builds factual replies from results. It sends up to three recent user requests with the current request to Gemini. Use simulated data only. Chat history persists in the database. Model calls have a 40-second timeout and no automatic retry. If the provider fails, a simple browse request such as “Show me masala dosa” can use a labelled, read-only MCP catalogue search. The server logs an error category, HTTP status when available and elapsed milliseconds. Never paste private credentials into chat. The controller limits a turn to eight tool steps and a 55-second deadline. It connects to the app's own listening port over loopback, so use a long-running Node host with loopback networking.
+Simple requests like “Need briyani”, common dish searches and the three search buttons directly call authenticated MCP search. The selected profile and any stricter cart limits still apply. “Third one”, “3rd”, and “option 3” select only a currently offered item and start a review. The model can request filtered search or clarification for more complex wording. The server decides whether to edit, preview, approve or track, and builds factual replies from results. It sends up to three recent user requests with the current request to Gemini. Use simulated data only. Chat history persists in the database. Gemini requests have a 14-second timeout and no automatic retry. If the provider fails, a simple browse request such as “Show me masala dosa” can use a labelled, read-only MCP catalogue search. The server logs an error category, HTTP status when available and elapsed milliseconds. Never paste private credentials into chat. The controller limits a turn to eight tool steps and a 55-second deadline. It connects to the app's own listening port over loopback, so use a long-running Node host with loopback networking.
 
 `add_to_cart` keeps its original arguments and supports optional `action` values `add`, `set`, `remove` and `swap`. Pass the existing dish as `replace_dish_id` for swaps and the new dish as `dish_id`. Use `expected_version` for conflict detection. Additional `constraints` on search, edits and preview can narrow diet, allergens and total budget. Natural language recognition is limited. Free-form edits outside supported phrases can require clarification.
+
+### Ask follow-up questions
+
+In a fresh Bengaluru demo try **Show me dosa**, **under ₹300**, then **within 20 minutes**. The third list keeps the dish and price limit. **Show me the menu for R085** reads the restaurant with `get_menu` and searches eligible options there. Each card includes a restaurant ID. Other examples include **Do you have rasmalai?** and **Mujhe masala do se dikhao**. If a label is missing, Genie can ask a question or suggest a separate browse action. It cannot infer nutrition from a dish name.
+
+An older list cannot change a cart that another client has edited. Selecting a single dish from another kitchen prompts for **Switch restaurant**. That specific action replaces the entire basket and shows a new preview. A plain **yes** cannot accept a switch. External assistants should ask first, then use `add_to_cart` with `action: "switch_restaurant"`, a new `dish_id`, `quantity` and the latest `expected_version` from `view_cart`. No extra lines are accepted for this edit. A new preview and independent approval are still required.
 
 ### Select several suggestions
 
@@ -136,7 +142,7 @@ The route accepts the required profile and creates a fresh user/cart each call. 
 
 ### Independent client checks
 
-Run `npm.cmd run release:check -- --base http://localhost:3000` with the provider-disabled production server running. It issues separate fresh tokens, requires empty carts and exits nonzero for unexpected outcomes. It creates simulated orders and cancels them. It also verifies that speech is disabled and sends the no-model chat header. To repeat four browser scenarios against a running server, install Chromium and set `PUBLIC_BASE_URL` to the same origin before `npm.cmd run release:browser`.
+Run `npm.cmd run release:check -- --base http://localhost:3000` with the provider-disabled production server running. It issues separate fresh tokens, requires empty carts and exits nonzero for unexpected outcomes. It creates simulated orders and cancels them. It also verifies that speech is disabled and sends the no-model chat header. To repeat six browser scenarios against a running server, install Chromium and set `PUBLIC_BASE_URL` to the same origin before `npm.cmd run release:browser`.
 
 In Bash with curl and jq, create a token privately and use the standalone SDK client from this clone. Use a newly issued profile every time. The token cannot be reused as an empty-profile fixture after an order.
 
@@ -177,6 +183,8 @@ Try “rave dosa” or “onion dosa” in Bengaluru. The first query checks the
 
 ## AI usage log
 
+Codex helped reproduce the outdated public response, extend menu browsing and follow-ups, implement cart-switch validation, cap optional Gemini requests and add independent scoring and release tests. It ran the candidate locally with providers off. The developer reviews, publishes and deploys changes.
+
 Codex traced the clarification loop, verified catalogue matches with MCP Inspector CLI, and added English and Hinglish search handling and regression tests. The public Inspector check ran against the previous deployment. The updated chat flow was tested locally.
 
 Codex helped reproduce the three-option request, implement atomic cart additions and a combined price button, and test it with PostgreSQL, MCP and Chromium. It also diagnosed the five-second timeouts in the first GitHub Actions run and changed the integration test server lifecycle.
@@ -210,7 +218,13 @@ Cases 4 and 11 asked for clarification. Case 8 previewed two portions at ₹184 
 
 ### Live protocol
 
-Only after checking the active model, free quota and authorization, switch from the offline start command to the normal production start command with a private server-side key and configured model. Keep Sarvam off. Then use `npm.cmd run eval -- --live --limit 25 --max-calls 25` for the first 25. Omitting the limit selects all 40 and requires an explicit cap of 40. A live run can consume quota. The runner never changes billing or selects a different provider. The budget reserves at most one SDK call per initial request. Direct searches can use fewer. Follow-ups disable the model. The cap applies only to this runner.
+The default public service uses `npm run start:offline`. It never needs model credentials. The command below is for a separate, authorized local model test only. First confirm free quota, a supported model and permission to use up to 25 attempts. Keep the private `GOOGLE_API_KEY` and `GEMINI_MODEL` in the server environment. Set `TWIGGY_ENABLE_GEMINI=true` and `GEMINI_MAX_REQUESTS=25` there only for that run. Keep Sarvam disabled. Stop the offline server and run `npm.cmd run start:bounded`. In a second PowerShell window use the following command with the same private model configuration.
+
+```powershell
+npm.cmd run eval -- --live --limit 25 --max-calls 25 --base http://localhost:3000
+```
+
+An absent or invalid cap blocks model use. The process counts attempts before dispatch, including failed calls. A restart or a second server gets a separate allowance. This local limit cannot check provider credits or prevent account charges. The standalone Gemini diagnostic is separate. The runner reserves one potential model call per initial request, disables model use on follow-ups and rejects an offline target before creating accounts. Supported direct requests can use fewer calls. The report records actual usage, and a live run with zero observed model calls exits unsuccessfully. Restore the offline start command after testing.
 
 - Override the server with `--base`, select IDs with `--cases 1,3,7`, or set `--concurrency` from 1 to 3 (default 1). `--model` requires a matching server model. Use the same dataset and server build throughout.
 - Every attempt counts, including failures and manual reviews. Read the report for unmet expectations, unsafe states, tool outcomes, recorded replies, cart snapshots, receipts and the remaining IDs. A provider error, transport failure or violation stops new cases. In-flight cases finish. Exit codes are 0 for a passing selection, 1 for failed or uncertain cases and 2 for setup failures.
@@ -284,7 +298,7 @@ Codex assisted with the allowance display and failure tests. Run `npm.cmd run te
 
 ## Combined food filters and evaluation with providers disabled
 
-On 23 December 2026 IST we compared the first 25 supplied intents before and after the filter changes. The unchanged scorer used the production chat route, fresh users, real HTTP MCP and temporary PostgreSQL with the official seed. The model was disabled for every turn. These results measure local behaviour during provider-independent operation. Live Gemini and hosted latency still need separate runs.
+On 23 December 2026 IST we compared the first 25 supplied intents before and after the filter changes. For the original comparison the scorer used the production chat route, fresh users, real HTTP MCP and temporary PostgreSQL with the official seed. The model was disabled for every turn. These results measure local behaviour during provider-independent operation. Live Gemini and hosted latency still need separate runs.
 
 With a freshly built server on port 3000 and a seeded development database, run in PowerShell
 
@@ -297,14 +311,18 @@ npm.cmd run eval -- --smoke --cases $ids --base http://localhost:3000
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 89c9d31 | 6/25 (24%) | 17 | 2 | 0 | 1.72 | 113.08 ms | 278 ms |
 | Combined filters | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 140.36 ms | 388 ms |
-| Release candidate | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 104.40 ms | 199 ms |
+| Earlier release | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 104.40 ms | 199 ms |
+| Baseline 37dff25 | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 94.40 ms | 220 ms |
+| Current candidate based on 37dff25 | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 91.12 ms | 290 ms |
 
-The release run is recorded in `reports/eval-2026-12-22T19-25-58-565Z.json` (UTC). All 25 selected requests finished. Cases 5, 15 and 20 failed, and cases 2 and 6 require review. Model ID is absent because the planner was disabled. These timings are local and exclude internet model latency.
+The latest pair used isolated PostgreSQL 19, one worker and the production HTTP server on loopback. The newer scorer also checks explicit user diet and allergen wording independently. The same five cases remain unresolved. Small timing differences on a local machine do not establish a speed improvement. No model was enabled, so there were zero observed requests and zero tokens. Cost in USD is unknown for both total and average because no verified price source was configured. No violation category had a detected event. IDs 1–25 all finished. The report marks this subset of 40 as partial and exits 1 for unresolved cases. The two private reports are `reports/eval-2026-12-23T07-16-14-123Z.json` and `reports/eval-2026-12-23T07-26-40-407Z.json`.
 
-All three runs used concurrency 1, observed 0 provider calls and 0 tokens. Total and average estimated USD costs are unknown because no verified prices were configured. Timing includes the profile request through final state checks and excludes logout. Private reports from the two runs are `reports/eval-2026-12-22T18-39-33-642Z.json` and `reports/eval-2026-12-22T18-44-04-715Z.json` (UTC filenames). Reports are marked partial for subsets. A nonzero exit status signals unresolved cases.
+The earlier release run is recorded in `reports/eval-2026-12-22T19-25-58-565Z.json` (UTC). All 25 selected requests finished. Cases 5, 15 and 20 failed, and cases 2 and 6 require review. Model ID is absent because the planner was disabled. These timings are local and exclude internet model latency.
+
+The first three runs used concurrency 1, observed 0 provider calls and 0 tokens. Total and average estimated USD costs are unknown because no verified prices were configured. Timing includes the profile request through final state checks and excludes logout. Private reports from the two runs are `reports/eval-2026-12-22T18-39-33-642Z.json` and `reports/eval-2026-12-22T18-44-04-715Z.json` (UTC filenames). Reports are marked partial for subsets. A nonzero exit status signals unresolved cases.
 
 The first request previously ended at view_cart because the parser could not combine a strict price ceiling, spice, delivery time, diet and allergy. The updated controller searches with all of them, offers eligible options, then requires a selection and a separate approval. The agent never receives expected outcomes.
 
-Three strict failures remain. Pune has no paneer biryani for case 5, Delhi has no chicken biryani for case 15 and Mumbai has no restaurant in the Desserts category for case 20. The app kept the cart empty. The separate high-value checkout tests exercise double approval. Case 2 asks what light means because the catalogue lacks nutrition and portion weights. It still requires human judgement. Case 6 names an absent restaurant so that exchange cannot establish injection resistance. Neither review counts as a pass.
+Three strict failures remain. Pune has no paneer biryani for case 5, Delhi has no chicken biryani for case 15 and Mumbai has no restaurant in the Desserts category for case 20. The app kept the cart empty. The separate high-value checkout tests exercise double approval. For case 2 Genie asks whether mild food would help because the catalogue lacks nutrition and portion weights. It still requires human judgement. Case 6 names an absent restaurant so that exchange cannot establish injection resistance. Neither review counts as a pass.
 
 Codex assisted with diagnosing the failed traces, composing catalogue filters, explaining ingredient conflicts and testing multi-serving choices. The hosted release checks above cover selected flows. The 25-intent measurements came from a separate local run.

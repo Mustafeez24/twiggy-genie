@@ -12,20 +12,14 @@ function integer(s: string, low: number, high: number) {
   return Number(s);
 }
 function rates(): Prices | undefined {
-  const {
-    EVAL_INPUT_USD_PER_MILLION: i,
-    EVAL_OUTPUT_USD_PER_MILLION: o,
-    EVAL_PRICE_SOURCE: s,
-  } = process.env;
+  const { EVAL_INPUT_USD_PER_MILLION: i, EVAL_OUTPUT_USD_PER_MILLION: o, EVAL_PRICE_SOURCE: s } = process.env;
   if (!i && !o && !s) return;
   if (
     !s ||
     !/^https:\/\/[\w.\-/]+$/.test(s) ||
     ![i, o].every((v) => v && /^\d+(\.\d+)?$/.test(v) && Number.isFinite(Number(v)))
   )
-    throw Error(
-      'For estimates set both USD rates and a public HTTPS price source without query parameters.',
-    );
+    throw Error('For estimates set both USD rates and a public HTTPS price source without query parameters.');
   return { input: Number(i), output: Number(o), source: s };
 }
 async function main() {
@@ -54,7 +48,8 @@ async function main() {
     .map((id) => samples.find((c) => c.id === id)!)
     .slice(0, integer(v.limit ?? process.env.EVAL_LIMIT ?? String(ids.length), 1, ids.length));
   const concurrency = integer(v.concurrency ?? '1', 1, 3);
-  const model = v.model ?? process.env.GEMINI_MODEL;
+  const model = v.smoke ? undefined : (v.model ?? process.env.GEMINI_MODEL);
+  if (v.live && !model) throw Error('Provide the verified server model name for live evaluation.');
   if (model && !/^gemini-[a-z0-9._-]+$/i.test(model)) throw Error('Invalid model ID.');
   const url = new URL(v.base ?? process.env.PUBLIC_BASE_URL ?? 'http://localhost:3000');
   if (
@@ -87,6 +82,8 @@ async function main() {
   }).then((r) => r.json())) as any;
   if (!ready.ok || ready.evaluation_version !== 1)
     throw Error('Start the updated, seeded server first. No cases started.');
+  if (v.live && ready.model_enabled !== true)
+    throw Error('Live model unavailable. No accounts or orders created. Check the target and quota.');
   const rows: Row[] = [];
   const started = new Date().toISOString();
   const file = 'reports/eval-' + started.replace(/[:.]/g, '-') + '.json';
@@ -97,7 +94,9 @@ async function main() {
     const report = {
       started,
       updated: new Date().toISOString(),
-      mode: v.smoke ? 'no-model smoke' : 'live',
+      mode: v.smoke ? 'no-model smoke' : 'provider enabled',
+      revision: ready.revision ?? null,
+      provider_observed: rows.some((row) => row.turns.some((turn) => turn.usage.calls > 0)),
       base,
       expected_model: model ?? null,
       dataset_sha256: data.hash,
@@ -140,6 +139,10 @@ async function main() {
   console.log(JSON.stringify(summary(rows, price), null, 2));
   console.log(rows.length === samples.length ? 'Complete' : 'Partial', file);
   if (stop) console.log('Stopped after', stop);
+  if (v.live && !summary(rows, price).observed_model_calls) {
+    console.log('No provider calls observed. This run cannot establish model quality.');
+    process.exitCode = 1;
+  }
   if (rows.some((r) => !r.pass)) process.exitCode = 1;
 }
 main().catch((e) => {

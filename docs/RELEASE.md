@@ -24,7 +24,7 @@ Run from your Windows clone. The URL below targets the public demo. Use only a d
 $base = 'https://twiggy-genie-l3on.onrender.com'
 Invoke-RestMethod "$base/api/ready" -TimeoutSec 120
 Invoke-RestMethod "$base/api/voice/status"
-npm.cmd run release:check -- --base $base
+npm.cmd run release:check -- --base $base --revision (git rev-parse HEAD)
 if ($LASTEXITCODE -ne 0) { throw 'Resolve the failed API or MCP step first' }
 npx.cmd playwright install chromium
 $oldBase = $env:PUBLIC_BASE_URL
@@ -37,7 +37,9 @@ try {
 }
 ```
 
-Expect all seven release groups and four fresh Chromium sessions to pass. The external SDK client uses genuine Streamable HTTP. It checks both forbidden calls and positive outcomes, reads an SSE frame, exercises both approval stages and verifies a declined Hinglish cart. Playwright checks 390 px and desktop checkout, registration, saved settings, sign-in, live tracker recovery and typed Hinglish. No recordings or real model calls are required. Never run a local restart script against the public service.
+The first check compares the first seven characters of the running Render commit with your local HEAD. A missing or different revision stops the check before test accounts are created. Verify the selected deployment in Render, wait for it to become healthy and rerun. On a local build without Render metadata, omit `--revision`.
+
+Expect a revision match plus all eight release groups and six Chromium checks. The candidate also tests missing dosa varieties, ordinary dish questions and switching restaurants with a separate checkout approval. The external SDK client uses genuine Streamable HTTP. It checks both forbidden calls and positive outcomes, reads an SSE frame, exercises both approval stages and verifies a declined Hinglish cart. Playwright checks 390 px and desktop checkout, registration, saved settings, sign-in, live tracker recovery and typed Hinglish. No recordings or real model calls are required. Never run a local restart script against the public service.
 
 For manual evidence, capture **Try demo** in a fresh browser, a safe search, the tool trace, cart review, a declined edit, a later confirmation and the delivered state. Check after a controlled restart with the same JWT secret and database. Reload after 3 minutes and verify the same order via `track_order` or the owner's receipts. Record the commit, UTC time, URL and outcomes in the progress log. Keep tokens, headers, emails, addresses and confirmation IDs out of screenshots.
 
@@ -52,4 +54,4 @@ For manual evidence, capture **Try demo** in a fresh browser, a safe search, the
 
 ## Provider checks are separate
 
-The release configuration keeps external AI calls disabled. Deterministic catalogue searches, Hinglish, contextual cart edits, confirmation, tracking, favourites and time-based suggestions still work. Unrecognized requests can need a planner. Verify current free model access and quota **before** opting in. A future opt-in needs a server-side `GOOGLE_API_KEY`, a verified `GEMINI_MODEL` and the regular production start command. Keep both Sarvam flags false and its cap zero. Run the bounded protocol in the README only after approval. A real Gemini-backed eval must report actual calls and usage.
+The release configuration keeps external AI calls disabled. Deterministic catalogue searches, Hinglish, contextual cart edits, confirmation, tracking, favourites and time-based suggestions still work. Unrecognized requests can need a planner. Verify current free model access and quota **before** opting in. A future opt-in needs a server-side `GOOGLE_API_KEY`, a verified `GEMINI_MODEL`, explicit opt-in, a positive request allowance and `npm run start:bounded` on a separate development server. Keep both Sarvam flags false and its cap zero. Run the bounded protocol in the README only after approval. A real Gemini-backed eval must report actual calls and usage.

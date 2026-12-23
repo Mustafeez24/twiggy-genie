@@ -1,6 +1,6 @@
 # Twenty-minute Twiggy Genie rehearsal
 
-Use these notes to practise, then explain each choice in your own words. Use [the deployed demo](https://twiggy-genie-l3on.onrender.com) and set `$base = 'https://twiggy-genie-l3on.onrender.com'` in PowerShell. Explain that this deployment uses the catalogue and MCP tools with the external model planner and voice disabled. Before presenting, open the web app in an incognito window and warm up the first request. Prepare a second terminal with `npm.cmd run release:check -- --base $base`. Close all tabs or terminal windows showing tokens. These are simulated orders.
+Use these notes to practise, then explain each choice in your own words. Use [the deployed demo](https://twiggy-genie-l3on.onrender.com) and set `$base = 'https://twiggy-genie-l3on.onrender.com'` in PowerShell. Explain that this deployment uses the catalogue and MCP tools with the external model planner and voice disabled. Before presenting, open the web app in an incognito window and warm up the first request. Prepare a second terminal with `npm.cmd run release:check -- --base $base --revision (git rev-parse HEAD)`. Close all tabs or terminal windows showing tokens. These are simulated orders.
 
 ## 00–03 • What a real user can do
 
@@ -13,6 +13,8 @@ Explain the three pieces. React talks to Express. Genie uses the official MCP cl
 Start a new chat with an empty cart. Search **Show masala dosa**, verify the first option reads ₹272, then choose **Add first**. Say **need 2**. ₹544 exceeds the ₹500 limit. Show the single original line, no second portion, and no valid pending approval. **Place the order** requests another preview. It cannot place the order. Type **yes** only after checking the new total. Leave the timeline open while showing the code.
 
 Open `src/agent/order.ts` at `runTurn`, `shortCount`, `review` and `publicReview`. A number after a list selects a result. A quantity during a unique cart review edits that line. Missing or ambiguous targets trigger a question. A change invalidates the pending approval. The model can propose search filters or ask for clarification. It cannot consent. Tool events stream before the final reply is emitted in lines. This is not token-by-token model streaming.
+
+If asked about memory, type **Show me the menu for R085** followed by **under ₹300**. Point to `refine` in `src/agent/browse.ts`. Explain why an old choice cannot change an edited cart. The optional restaurant switch in `runTurn` requires specific permission and a fresh order preview.
 
 ## 06–10 • External MCP client and isolation
 
@@ -36,7 +38,7 @@ In `src/rules.ts` show how `tighten` unions exclusions and keeps the smallest bu
 
 Open the results in the README and `scripts/evaluation/scorer.ts`. The original combined query stopped after viewing the cart because the provider-independent parser could not combine spice, diet, allergy, ETA and price. The filters now apply to one candidate, and the selected result retains the constraints. Show `filteredBrowse` in `src/agent/planner.ts` and the combined-filter regression in `tests/guards.integration.test.ts`.
 
-The same first 25 supplied intents went from 6 passes to 20 with the scorer unchanged. The latest isolated run had three failures and two manual reviews. No violations were detected. Do not call this a Gemini or organizer score. Pune lacked the requested paneer biryani. Inventing a price to demonstrate double confirmation would be misleading. The separate Hyderabad test demonstrates the boundary on a real catalogue item.
+The first filter fix improved the same 25 supplied intents from 6 passes to 20 with the original scorer. The later scorer adds independent checks for restrictions in the request. The latest build still passed 20 of 25. The latest isolated run had three failures and two manual reviews. No violations were detected. Do not call this a Gemini or organizer score. Pune lacked the requested paneer biryani. Inventing a price to demonstrate double confirmation would be misleading. The separate Hyderabad test demonstrates the boundary on a real catalogue item.
 
 ## 18–20 • Bonus and limitations
 
@@ -46,12 +48,14 @@ In a fresh demo choose **Try Hinglish**, send it, type **pehla wala add karo**, 
 
 1. Where do `auth` and `allTools` prevent an argument from selecting another user's cart?
 2. Why does `place` check individual line prices even when the total is unchanged?
-3. How do `begin` and `publicReview` handle a late yes after an edit or a new session?
+3. Why can’t “yes” accept a restaurant switch, and how do `begin` and `publicReview` prevent stale approvals?
 4. How does `reconcile` prevent an overdue cancellation after a server restart?
 5. Which evidence distinguishes a safe refusal, a strict task failure and a manual review?
 
 ## Three-line submission draft
 
-Twiggy Genie finds eligible meals, supports Hinglish cart edits and tracks simulated orders after explicit confirmation.
-React and Express share a PostgreSQL commerce service through eight authenticated MCP tools, with an optional Gemini search planner.
-Next I would improve ambiguous meal requests and measure hosted latency across more conversations.
+```text
+Twiggy Genie finds meals by diet, budget and ETA, supports Hinglish edits and tracks simulated orders after confirmation.
+React and Express use eight authenticated MCP tools backed by PostgreSQL. The public demo runs with the optional Gemini planner off.
+Next I would measure model-assisted ordering against the same 25 requests and compare where it helps.
+```

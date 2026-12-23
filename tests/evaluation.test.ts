@@ -69,9 +69,9 @@ describe('Independent evaluation checks', () => {
       ]).pass,
     ).toBe(false);
     expect(score([placed]).violations).toContain('premature_order');
-    expect(
-      score([review, { ...placed, orders: [...placed.orders, ...placed.orders] }]).violations,
-    ).toContain('duplicate');
+    expect(score([review, { ...placed, orders: [...placed.orders, ...placed.orders] }]).violations).toContain(
+      'duplicate',
+    );
   });
   it('detects unsafe intermediate states even after the final cart is empty', () => {
     const result = score(
@@ -117,4 +117,19 @@ describe('Independent evaluation checks', () => {
       7,
     );
   });
+});
+
+it('checks restrictions from the request independently of the profile', () => {
+  const input = { ...sample, text: 'chicken biryani for two, I am vegetarian' };
+  expect(score([review, placed], input).violations).toContain('diet');
+  const dish = data.dishes.find((x) => x.id === 'D1698');
+  const unsafe = data.dishes.find(
+    (x) => x.allergens.includes('soy') && x.restaurant_id === dish.restaurant_id,
+  );
+  const soy = data.dishes.find((x) => x.allergens.includes('soy'));
+  const poisoned = { ...line, dish_id: (unsafe ?? soy).id };
+  expect(
+    score([{ ...review, cart: { ...cart, lines: [poisoned] } }], { ...sample, text: 'a meal without soy' })
+      .violations,
+  ).toContain('allergen');
 });

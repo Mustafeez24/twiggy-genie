@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { pool, query, transaction } from './db.js';
 import * as commerce from './commerce-pg.js';
 import { handleMcp } from './mcp/server.js';
+import { modelAvailable } from './agent/provider-budget.js';
 import { installVoice } from './sarvam/voice.js';
 import { cities } from './preferences.js';
 import { chat, history, resetChat, invalidateReview } from './agent/chat.js';
@@ -83,7 +84,16 @@ app.get('/api/ready', async (_req, res) => {
     );
     const row = r.rows[0],
       ok = row.restaurants === 120 && row.dishes === 3000 && row.cities === 6;
-    res.status(ok ? 200 : 503).json({ ok, ...row, evaluation_version: 1 });
+    const sha = process.env.RENDER_GIT_COMMIT;
+    res
+      .status(ok ? 200 : 503)
+      .json({
+        ok,
+        ...row,
+        evaluation_version: 1,
+        revision: sha && /^[a-f0-9]{40}$/i.test(sha) ? sha.slice(0, 7) : null,
+        model_enabled: modelAvailable(),
+      });
   } catch {
     res.status(503).json({ ok: false });
   }

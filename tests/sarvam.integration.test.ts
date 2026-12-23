@@ -21,6 +21,7 @@ beforeAll(() => store.initialize(), 60000);
 afterAll(() => store.dispose(), 30000);
 beforeEach(() => {
   vi.stubEnv('SARVAM_API_KEY', 'test-only');
+  vi.stubEnv('TWIGGY_ENABLE_GEMINI', 'true');
   vi.stubEnv('GOOGLE_API_KEY', 'test-only');
   vi.stubEnv('SARVAM_VOICE_ENABLED', 'true');
   vi.stubEnv('SARVAM_FALLBACK_ENABLED', 'true');

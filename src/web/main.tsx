@@ -43,6 +43,7 @@ type Choice = {
   restaurant_name: string;
   price: number;
   eta_minutes: number;
+  rating?: number;
   spice_level: number;
   veg_type: string;
   jain_friendly: boolean;
@@ -295,8 +296,7 @@ function App() {
         for (const line of lines) {
           if (!line) continue;
           const event = JSON.parse(line);
-          if (event.type === 'tool')
-            setTrace((old) => [...old.filter((e) => e.step !== event.step), event]);
+          if (event.type === 'tool') setTrace((old) => [...old.filter((e) => e.step !== event.step), event]);
           if (event.type === 'text') setPartial((old) => old + event.text);
           if (event.cart) setCart(event.cart);
           if (event.type === 'done') {
@@ -418,12 +418,7 @@ function App() {
                   {busy ? 'Working…' : 'Food assistant'}
                 </div>
               </div>
-              <button
-                type="button"
-                className="new"
-                disabled={busy || fresh}
-                onClick={() => setModal('new')}
-              >
+              <button type="button" className="new" disabled={busy || fresh} onClick={() => setModal('new')}>
                 <RotateCcw size={15} />
                 New chat
               </button>
@@ -502,7 +497,8 @@ function App() {
                                   {d.name}
                                 </strong>
                                 <span>
-                                  {d.restaurant_name} · {d.eta_minutes} min
+                                  {d.restaurant_name} · {d.restaurant_id} · {d.eta_minutes} min
+                                  {d.rating != null && ' · ★ ' + d.rating.toFixed(1)}
                                 </span>
                                 <small>
                                   {d.jain_friendly && d.veg_type === 'veg'
@@ -556,14 +552,9 @@ function App() {
                     </div>
                   );
                 })}
-                {voice &&
-                  token &&
-                  !busy &&
-                  !recording &&
-                  !modal &&
-                  messages.at(-1)?.role === 'assistant' && (
-                    <Listen token={token} reply={messages.at(-1)!.text} />
-                  )}
+                {voice && token && !busy && !recording && !modal && messages.at(-1)?.role === 'assistant' && (
+                  <Listen token={token} reply={messages.at(-1)!.text} />
+                )}
                 {partial && (
                   <div className="answer">
                     <p>{partial}</p>
@@ -727,8 +718,8 @@ function App() {
         <Modal title="New chat" close={() => setModal(null)} locked={busy}>
           <h2>Start a new chat?</h2>
           <p className="sub">
-            Your chat will be available in History for 24 hours after its last message. Pending approval
-            will expire. Your cart and orders will stay.
+            Your chat will be available in History for 24 hours after its last message. Pending approval will
+            expire. Your cart and orders will stay.
           </p>
           <button className="primary" disabled={busy} onClick={newChat}>
             Start new chat

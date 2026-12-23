@@ -74,7 +74,9 @@ export async function journey(input: Input, opts: Options, scorer: Scorer): Prom
       { message, ...(pending ? { review: pending } : {}) },
       {
         Accept: 'application/x-ndjson',
-        ...(opts.model ? { 'X-Twiggy-Require-Model': opts.model } : {}),
+        ...(opts.model && action === 'request' && !opts.noModel
+          ? { 'X-Twiggy-Require-Model': opts.model }
+          : {}),
         ...(opts.noModel || action !== 'request' ? { 'X-Twiggy-No-Model': '1' } : {}),
       },
     );

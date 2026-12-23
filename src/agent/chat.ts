@@ -10,6 +10,7 @@ import { query, transaction } from '../db.js';
 import { publicReview, runTurn, yes, type Memory } from './order.js';
 import { archives } from './archive.js';
 import { configuredModel, type ProviderUsage } from './planner.js';
+import { modelAvailable } from './provider-budget.js';
 import { Tools } from './tools.js';
 
 const bodySchema = z.strictObject({
@@ -73,6 +74,8 @@ async function begin(userId: string, message: string) {
 
 export async function chat(req: any, res: Response) {
   const wanted = req.get('X-Twiggy-Require-Model');
+  const offline = !modelAvailable() || req.get('X-Twiggy-No-Model') === '1';
+  if (wanted && offline) return res.status(409).json({ error: 'provider_disabled' });
   if (wanted && wanted !== configuredModel()) return res.status(409).json({ error: 'model_mismatch' });
   const providers: ProviderUsage[] = [];
   const body = bodySchema.safeParse(req.body);
@@ -104,7 +107,7 @@ export async function chat(req: any, res: Response) {
     outcome = await runTurn({
       ...context,
       favorites: () => favorites(userId),
-      noModel: process.env.TWIGGY_NO_MODEL === '1' || req.get('X-Twiggy-No-Model') === '1',
+      noModel: offline,
       backupUser: !wanted && req.get('X-Twiggy-Allow-Backup') === '1' ? userId : undefined,
       observe: (usage) => {
         if (providers.at(-1)?.model === usage.model) providers[providers.length - 1] = usage;
@@ -136,7 +139,7 @@ export async function chat(req: any, res: Response) {
   const result = {
     order_id: memory.order,
     choices: memory.choices,
-    alternative: memory.related?.prompt,
+    alternative: memory.switchOffer ? 'Switch restaurant' : memory.related?.prompt,
     reply: memory.text,
     review: publicReview(memory, req.sessionId),
     cart,

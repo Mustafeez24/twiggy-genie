@@ -159,3 +159,28 @@ test('missing dosa varieties offer a separate search without adding a substitute
   await expect(page.locator('aside')).toContainText('Your cart is empty');
   await expect(page.locator('.approvals')).toHaveCount(0);
 });
+
+test('a restaurant switch is explicit and independent of confirming checkout', async ({ page }) => {
+  await page.goto('/');
+  const input = page.getByLabel('Message Genie');
+  const send = async (text: string) => {
+    await input.fill(text);
+    await input.press('Enter');
+  };
+  await send('Do you have rasmalai?');
+  await expect(page.locator('.result').first()).toContainText('Rasmalai');
+  await page.locator('.result button').first().click();
+  await expect(page.locator('.approvals')).toBeVisible();
+  await send('chole bhature');
+  await expect(page.locator('.result').first()).toContainText('Chole Bhature');
+  await page.locator('.result button').first().click();
+  const change = page.getByRole('button', { name: 'Switch restaurant' });
+  await expect(change).toBeVisible();
+  await expect(page.locator('aside')).toContainText('Rasmalai');
+  await change.click();
+  await expect(page.locator('.approvals')).toBeVisible();
+  await expect(page.locator('aside')).toContainText('Chole Bhature');
+  await expect(page.locator('aside')).not.toContainText('Rasmalai');
+  await page.getByRole('button', { name: 'No, keep cart' }).click();
+  await expect(page.locator('.answer').last()).toContainText('No order placed');
+});

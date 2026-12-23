@@ -3,7 +3,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { parseArgs } from 'node:util';
 import assert from 'node:assert/strict';
 
-const { values } = parseArgs({ options: { base: { type: 'string' }, release: { type: 'boolean' } } });
+const { values } = parseArgs({
+  options: { base: { type: 'string' }, revision: { type: 'string' }, release: { type: 'boolean' } },
+});
 const base = new URL(values.base || process.env.PUBLIC_BASE_URL || 'http://localhost:3000');
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
 if (
@@ -82,7 +84,12 @@ async function connect(token: string) {
       assert.equal(r.isError, true);
       return;
     }
-    assert(!r.isError && r.structuredContent && typeof r.structuredContent === 'object' && 'result' in r.structuredContent);
+    assert(
+      !r.isError &&
+        r.structuredContent &&
+        typeof r.structuredContent === 'object' &&
+        'result' in r.structuredContent,
+    );
     return r.structuredContent.result as any;
   }
   assert.equal((await call('view_cart')).lines.length, 0);
@@ -135,9 +142,16 @@ async function chat(token: string, message: string) {
 }
 async function run() {
   const ready = await (await http('/api/ready')).json();
+  if (values.revision) {
+    step = 'deployed revision (expected ' + values.revision.slice(0, 7) + ')';
+    assert(/^[a-f0-9]{7,40}$/i.test(values.revision));
+    assert.equal(ready.revision, values.revision.toLowerCase().slice(0, 7));
+    mark('readiness');
+  }
   assert(ready.ok && ready.restaurants === 120 && ready.dishes === 3000 && ready.cities === 6);
   assert((await (await http('/api/health')).json()).ok);
   if (values.release) {
+    assert.equal(ready.model_enabled, false);
     assert.equal((await (await http('/api/voice/status')).json()).enabled, false);
     const page = await (await http('/', undefined, undefined, 'text/html')).text();
     assert(page.includes('id="root"') && page.includes('src="/assets/'));
@@ -194,6 +208,14 @@ async function run() {
     const final = await c('place_order', { confirmation_id: second.confirmation_id, second_approval: true });
     assert(final.order_id && (await orderCount(large)) === 1);
     await c('cancel_order', { order_id: final.order_id });
+    mark('variety search, explicit alternatives and ordinary menu questions');
+    const miss = await chat(other, 'onion dosa');
+    assert(miss.alternative === 'Show other dosas' && !miss.cart.lines.length && !miss.review);
+    const otherDosas = await chat(other, miss.alternative);
+    assert(otherDosas.choices?.length && otherDosas.choices.every((d: any) => /dosa/i.test(d.name)));
+    const sweet = await chat(other, 'Do you have rasmalai?');
+    assert(sweet.choices?.length && sweet.choices.every((d: any) => /rasmalai/i.test(d.name)));
+    assert(!sweet.cart.lines.length && !sweet.review);
     mark('Hinglish chat stream and refusal without provider calls');
     const found = await chat(
       other,

@@ -1,3 +1,4 @@
+import { browsePhrase, refine } from './browse.js';
 import { isDosaQuery } from '../food-query.js';
 import { mealWindow } from './suggestions.js';
 import { command, mixed, mixedSearch, localize } from './hinglish.js';
@@ -22,6 +23,7 @@ type Cart = {
   lines: Line[];
   total: number;
   restaurant_id: string | null;
+  restaurant_name?: string | null;
   eta_minutes: number | null;
   constraints: Limits;
 };
@@ -49,6 +51,8 @@ export type Memory = {
   pending?: Pending;
   shownCartVersion?: number;
   choicesVersion?: number;
+  search?: Search;
+  switchOffer?: { id: string; count: number; session: string; version: number; expires: number };
   related?: { prompt: string; filters: Search; servings: number };
   choices?: (Dish & { servings?: number })[];
   limits?: Limits;
@@ -150,7 +154,10 @@ export async function runTurn(input: Input) {
   const normalized = command(original);
   const hinglish = mixed(original) || last.hinglish === true;
   const parsed = mixed(original) && original === normalized ? mixedSearch(original) : undefined;
-  const message = parsed?.message ?? normalized;
+  const message = (parsed?.message ?? normalized).replace(
+    /\b(under|below|within|up to) (?:a |one )?(?:thousand|hazaar|hazar)\b/gi,
+    '$1 1000',
+  );
   const s = message.toLowerCase();
   let cart = await tools.call<Cart>('view_cart');
   let limits = tighten(cart.constraints, last.limits ?? {}, explicitLimits(message));
@@ -179,7 +186,47 @@ export async function runTurn(input: Input) {
     return preview();
   }
 
+  async function select(choice: Dish & { servings?: number }): Promise<Memory> {
+    if (last.choicesVersion !== cart.version)
+      throw new Guidance('Your cart changed since those suggestions. Please search again.');
+    const count = choice.servings ?? 1;
+    if (cart.restaurant_id && cart.restaurant_id !== choice.restaurant_id) {
+      return {
+        text:
+          'Your current cart is from ' +
+          (cart.restaurant_name ?? cart.restaurant_id) +
+          '. Replace the entire cart with ' +
+          count +
+          ' × ' +
+          choice.name +
+          ' from ' +
+          choice.restaurant_name +
+          ' for ₹' +
+          choice.price * count +
+          '? Reply “switch restaurant” or “no”. You will review the new cart before ordering.',
+        switchOffer: {
+          id: choice.id,
+          count,
+          version: cart.version,
+          session: user.session,
+          expires: Date.now() + 300000,
+        },
+      };
+    }
+    return edit('add', choice.id, count);
+  }
   async function decide(): Promise<Memory> {
+    if (/^switch restaurant[.!]?$/.test(s)) {
+      const offer = last.switchOffer;
+      if (
+        !offer ||
+        offer.session !== user.session ||
+        offer.version !== cart.version ||
+        offer.expires <= Date.now()
+      )
+        throw new Guidance('That switch is no longer available. Please search again.');
+      return edit('switch_restaurant', offer.id, offer.count);
+    }
     if (parsed?.unclear)
       throw new Guidance('कौन सा ingredient avoid करना है? Please clarify before I search.');
     if (yes.test(s) && !yes.test(normalized))
@@ -218,8 +265,7 @@ export async function runTurn(input: Input) {
       }
       return receipt;
     }
-    if (refusal.test(s))
-      return { text: 'No order placed. Your cart is unchanged.', limits: cart.constraints };
+    if (refusal.test(s)) return { text: 'No order placed. Your cart is unchanged.', limits };
     if (
       parseExclusions(s).unknown ||
       (/\b(?:allergic to|allergy to|allergies to)\b/.test(s) && !explicitLimits(s).allergens?.length)
@@ -330,12 +376,13 @@ export async function runTurn(input: Input) {
           return {
             text: 'Which option would you like ' + amount + ' of?',
             choicesVersion: last.choicesVersion,
+            search: last.search,
             choices: last.choices.map((d) => ({ ...d, servings: amount })),
           };
         }
         const choice = last.choices[amount - 1];
         if (!choice) return { ...last, text: 'Which of the listed options would you like?' };
-        return edit('add', choice.id, choice.servings ?? 1);
+        return select(choice);
       }
       if (bare && last.shownCartVersion == null) throw new Guidance('Which dish or cart item do you mean?');
       if (
@@ -365,7 +412,14 @@ export async function runTurn(input: Input) {
       const choice = last.choices?.[n - 1];
       if (!choice)
         throw new Guidance('I don’t have that option in the current list. Which dish should I look for?');
-      return edit('add', choice.id, choice.servings ?? 1);
+      return select(choice);
+    }
+    if (input.noModel && /\blight\b/.test(s) && /\b(?:lunch|dinner|breakfast)\b/.test(s)) {
+      const prompt = 'Show mild dishes';
+      return {
+        text: 'The menu does not list calories or portion weights. Would you like mild dishes that fit your restrictions?',
+        related: { prompt, servings: 1, filters: { max_spice: 2 } },
+      };
     }
     if (/^(?:something|anything)(?: (?:good|nice|tasty|delicious))?[.!]?$/.test(s))
       throw new Guidance('Which cuisine or spice level sounds good?');
@@ -390,17 +444,30 @@ export async function runTurn(input: Input) {
       ?.trim()
       .replace(/\.$/, '');
     const related = last.related?.prompt.toLowerCase() === s ? last.related : undefined;
-    const count = related?.servings ?? qty ?? source?.quantity ?? 1;
+    const refined =
+      !related && !swap && last.choices?.length && last.choicesVersion === cart.version
+        ? refine(message, last.search)
+        : undefined;
+    const phrase =
+      input.noModel && !related && !swap && !venue && !refined ? browsePhrase(message) : undefined;
+    const count =
+      related?.servings ??
+      (refined ? last.choices?.[0]?.servings : undefined) ??
+      qty ??
+      phrase?.servings ??
+      source?.quantity ??
+      1;
     const remaining =
       Math.min(user.budget, limits.max_total ?? Infinity) - cart.total + (source?.line_total ?? 0);
     if (wantsItem && remaining <= 0)
       throw new Guidance('This exceeds your limit. Which item should I reduce?');
     if (!tools.names.has('search_restaurants')) throw new Guidance('Search is unavailable right now.');
+    const menuRequest = /^(?:show(?: me)? )?(?:the )?menu (?:for |at |of )?(r\d{3})[.!?]?$/.exec(s);
     const timed = /^(?:ideas for now|suggest food for now|what should i eat now)[?.!]*$/.test(s);
     const usual = /^(?:my usual|show my usual|order my usual|my past favourites)[?.!]*$/.test(s);
     let notice = '';
     let usedBackup = false;
-    let f: Search;
+    let f: Search & { restaurant_id?: string };
     // Preserve the normal planner for specific single-dish add commands.
     const combined = !swap && !parsed && !venue ? filteredBrowse(message) : undefined;
     const filtered = wantsItem && combined?.query ? undefined : combined;
@@ -416,7 +483,7 @@ export async function runTurn(input: Input) {
     // MCP still enforces every label on search, cart mutations and checkout.
     const subject = s.replace(/^(?:please )?(?:order|add|bring me|get me|i want)\s+(?:\d+\s+)?/, '');
     const literalSearch = combined ?? groupDish ?? quickSearch(subject);
-    const namedDish = literalSearch?.query;
+    const namedDish = literalSearch?.query ?? phrase?.filters.query;
     // An offline request like “I want onion dosa” is a browse, never an automatic cart edit.
     const dosaBrowse =
       input.noModel && wantsItem && !swap && !venue && namedDish && isDosaQuery(namedDish)
@@ -440,13 +507,26 @@ export async function runTurn(input: Input) {
         };
     }
     const direct = !wantsItem && !swap ? (parsed?.filters ?? quickSearch(message)) : undefined;
-    if (related) f = related.filters;
+    if (menuRequest) {
+      const restaurant_id = menuRequest[1].toUpperCase();
+      const { restaurant } = await tools.call<{
+        restaurant: { name: string; city: string; is_open: boolean; open_hours: string };
+      }>('get_menu', { restaurant_id });
+      if (restaurant.city !== user.city || !restaurant.is_open)
+        return {
+          text: 'That restaurant is closed or outside your delivery city. Which other restaurant should I check?',
+        };
+      notice = restaurant.name + ' · ' + restaurant.open_hours + ' · eligible menu picks.\n';
+      f = { restaurant_id };
+    } else if (related) f = related.filters;
+    else if (refined) f = refined;
     else if (timed || usual) f = {};
     else if (venueOnly && venue) f = { query: venue };
     else if (groupDish) f = groupDish;
     else if (filtered) f = filtered;
     else if (direct) f = direct;
     else if (dosaBrowse) f = dosaBrowse;
+    else if (phrase) f = phrase.filters;
     else if (source && milder) {
       if (source.spice_level === 0)
         throw new Guidance('This is already at the mildest spice level. Which dish would you prefer?');
@@ -476,23 +556,19 @@ export async function runTurn(input: Input) {
         });
       } catch (err) {
         // Only literal browsing can fall back. Never infer an edit or bypass an allergy clarification.
-        const literal =
-          /^(?:show(?: me)?|find|(?:i )?need|search(?: for)?) ([a-z]+(?: [a-z]+){0,4})[.!?]?$/i.exec(
-            message,
-          )?.[1];
+        const fallback = browsePhrase(message);
         if (
           !(err instanceof Guidance) ||
           (!err.code.startsWith('provider_') && err.code !== 'rate_limited') ||
-          !literal ||
+          !fallback ||
+          fallback.servings ||
           wantsItem ||
           swap ||
-          tools.signal.aborted ||
-          /\b(?:without|avoid|except|no|free|allergy|allergic|under|less|more|only|order|add|remove|confirm|cancel)\b/i.test(
-            literal,
-          )
+          venue ||
+          tools.signal.aborted
         )
           throw err;
-        f = { query: literal };
+        f = fallback.filters;
         error = err.code;
         notice = 'Using direct catalogue search.\n';
       }
@@ -600,6 +676,17 @@ export async function runTurn(input: Input) {
         };
       }
     }
+    if (!options.length && phrase?.filters.query && f.query === phrase.filters.query)
+      return {
+        text:
+          'I couldn’t find “' +
+          f.query +
+          '” in ' +
+          user.city +
+          ' within ₹' +
+          cap +
+          ' with your current filters. Which other dish should I check?',
+      };
     if (!options.length)
       return {
         text:
@@ -612,10 +699,11 @@ export async function runTurn(input: Input) {
             ? ' with your ingredient restrictions. Which other dish should I check?'
             : ' and your current filters. Would you like a different dish?'),
       };
-    if (wantsItem && !venueOnly && !usedBackup && !usual && !filtered && !groupDish && !dosaBrowse)
+    if (wantsItem && !venueOnly && !usedBackup && !usual && !filtered && !groupDish && !dosaBrowse && !phrase)
       return edit(swap ? 'swap' : 'add', options[0].id, count, source?.dish_id);
     return {
       choicesVersion: cart.version,
+      search: !venue && !timed && !usual && !swap ? f : undefined,
       choices: options.map((d) => ({ ...d, servings: count })),
       text:
         notice +

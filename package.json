@@ -7,6 +7,7 @@
     "dev": "tsx watch src/server-pg.ts",
     "build": "tsc -p tsconfig.json && vite build",
     "start": "node dist/src/server-pg.js",
+    "start:bounded": "node scripts/start-bounded.mjs",
     "start:offline": "node scripts/start-offline.mjs",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",

@@ -65,7 +65,7 @@ const cartLine = z.strictObject({
 
 export const edit = cartLine.extend({
   additional_items: z.array(cartLine).min(1).max(2).optional(),
-  action: z.enum(['add', 'set', 'remove', 'swap']).optional(),
+  action: z.enum(['add', 'set', 'remove', 'swap', 'switch_restaurant']).optional(),
   replace_dish_id: z
     .string()
     .regex(/^D\d{4}$/)
