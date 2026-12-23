@@ -26,7 +26,7 @@ import {
 import { Account, auth, defaults, Modal, type Mode, type Profile } from './Account.js';
 import { Cart, Settings, type CartData } from './Cart.js';
 import type { Preferences } from '../preferences.js';
-import { Mark, DishArt } from './Art.js';
+import { Mark } from './Art.js';
 import { ChatHistory, type ArchivedChat } from './ChatHistory.js';
 import { OrderTracker } from './OrderTracker.js';
 import './style.css';
@@ -51,9 +51,9 @@ type Choice = {
 };
 const key = 'twiggy-token';
 const samples = [
-  { kind: 'dosa', title: 'Masala dosa', prompt: 'Show masala dosa' },
-  { kind: 'paneer', title: 'Chilli paneer', prompt: 'Show chilli paneer' },
-  { kind: 'noodles', title: 'Hakka noodles', prompt: 'Show hakka noodles' },
+  { photo: 'masala-dosa.webp', title: 'Masala dosa', prompt: 'Show masala dosa' },
+  { photo: 'chilli-paneer.jpg', title: 'Chilli paneer', prompt: 'Show chilli paneer' },
+  { photo: 'hakka-noodles.jpg', title: 'Hakka noodles', prompt: 'Show hakka noodles' },
 ] as const;
 
 function App() {
@@ -433,12 +433,11 @@ function App() {
                   {samples.map((d) => (
                     <button
                       disabled={busy}
-                      key={d.kind}
-                      className={d.kind}
+                      key={d.photo}
                       aria-label={d.prompt}
                       onClick={() => send(d.prompt)}
                     >
-                      <DishArt kind={d.kind} />
+                      <img className="dish-photo" src={'/dishes/' + d.photo} alt="" />
                       <span>
                         {d.title}
                         <ArrowUpRight size={17} />
