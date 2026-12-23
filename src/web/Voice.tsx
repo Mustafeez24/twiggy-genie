@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Volume2, LoaderCircle } from 'lucide-react';
 import { auth, Modal } from './Account.js';
+import { canSpeak, dictate, recognition, spokenReply } from './browser-speech.js';
+import { adjustment } from '../agent/follow-ups.js';
+import { automaticFoodSearch } from '../food-language.js';
 import './voice.css';
 const languages = {
   'hi-IN': 'Hindi + English',
@@ -39,8 +42,7 @@ const voiceError = (status: number, code?: string) => {
   if (status === 413) return 'That recording was too large. Try a shorter request.';
   if (status === 401) return 'Your session expired. Sign in again.';
   if (status === 409) return 'That reply has changed. Refresh to see your latest chat.';
-  if (status === 415 || status === 400)
-    return 'The recording format could not be read. Try another browser.';
+  if (status === 415 || status === 400) return 'The recording format could not be read. Try another browser.';
   return status
     ? 'The voice request failed (HTTP ' + status + '). Please type instead.'
     : 'Could not connect to Twiggy. Check that the server is running.';
@@ -56,7 +58,8 @@ async function failure(res: Response) {
   );
 }
 type Budget = { enabled: boolean; remaining?: number; limit?: number; reason?: string };
-async function checkVoice(signal: AbortSignal): Promise<Budget> {
+type Status = Budget & { gemini?: Budget; sarvam?: Budget };
+async function checkVoice(signal: AbortSignal): Promise<Status> {
   const res = await fetch('/api/voice/status', {
     cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
@@ -76,21 +79,38 @@ export function VoiceDialog({
   token,
   close,
   draft,
+  autoSearch,
+  setAutoSearch,
+  search,
 }: {
   token: string;
   close: () => void;
   draft: (text: string) => void;
+  autoSearch: boolean;
+  setAutoSearch: (enabled: boolean) => void;
+  search: (text: string) => void;
 }) {
   const [lang, language] = useState('hi-IN');
   const [phase, set] = useState<'ready' | 'permission' | 'recording' | 'waiting' | 'review'>('ready');
   const [error, report] = useState('');
   const [text, edit] = useState('');
-  const [budget, update] = useState<Budget>();
+  const [status, update] = useState<Status>();
+  const browser = !!recognition();
+  const [choice, choose] = useState<'browser' | 'gemini' | 'sarvam'>();
+  const sarvam = status?.sarvam ?? status;
+  const gemini = status?.gemini;
+  const method =
+    choice ??
+    (browser ? 'browser' : gemini?.enabled ? 'gemini' : sarvam?.enabled || !gemini ? 'sarvam' : 'gemini');
+  const budget = method === 'gemini' ? gemini : method === 'sarvam' ? sarvam : undefined;
+  const session = useRef<ReturnType<typeof dictate> | null>(null);
   const [seconds, tick] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null);
   const cancel = useRef(new AbortController());
   const timer = useRef(0);
   function release() {
+    session.current?.cancel();
+    session.current = null;
     window.clearInterval(timer.current);
     const r = recorder.current;
     if (r) {
@@ -106,7 +126,10 @@ export function VoiceDialog({
       const state = await checkVoice(signal);
       if (!signal.aborted) update(state);
     } catch (e) {
-      if (!signal.aborted) report((current) => current || explain(e));
+      if (!signal.aborted) {
+        update({ enabled: false });
+        if (!browser) report((current) => current || explain(e));
+      }
     }
   }
   useEffect(() => {
@@ -122,9 +145,34 @@ export function VoiceDialog({
       release();
     };
   }, []);
+  const delivered = useRef(false);
+  function received(value: string) {
+    if (delivered.current || cancel.current.signal.aborted || document.hidden) return;
+    delivered.current = true;
+    if (autoSearch && automaticFoodSearch(value) && !adjustment(value)) {
+      search(value.trim());
+      return;
+    }
+    edit(value);
+    set('review');
+  }
   async function start() {
+    delivered.current = false;
     report('');
     tick(0);
+    if (method === 'browser') {
+      set('recording');
+      try {
+        session.current = dictate(received, (message) => {
+          report(message);
+          set('ready');
+        });
+      } catch {
+        report('Could not start browser recognition. Try another available method or type your request.');
+        set('ready');
+      }
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       report('Microphone unavailable. Use HTTPS or localhost, or type your request.');
       return;
@@ -164,7 +212,9 @@ export function VoiceDialog({
         const clip = new Blob(parts, { type });
         try {
           if (clip.size === 0 || clip.size > 1048576) throw new Error(voiceError(clip.size ? 413 : 422));
-          const res = await fetch('/api/voice/transcribe?lang=' + lang, {
+          const endpoint =
+            method === 'gemini' ? '/api/voice/gemini/transcribe' : '/api/voice/transcribe?lang=' + lang;
+          const res = await fetch(endpoint, {
             method: 'POST',
             headers: { ...auth(token), 'Content-Type': type },
             body: clip,
@@ -172,11 +222,14 @@ export function VoiceDialog({
           });
           if (!res.ok) throw await failure(res);
           const data = await res.json();
-          if (typeof data?.transcript !== 'string' || !data.transcript.trim())
+          if (
+            typeof data?.transcript !== 'string' ||
+            !data.transcript.trim() ||
+            data.transcript.length > 1200
+          )
             throw new Error(voiceError(422));
           if (signal.aborted) return;
-          edit(data.transcript);
-          set('review');
+          received(data.transcript);
         } catch (e) {
           if (!signal.aborted) {
             report(explain(e));
@@ -213,6 +266,46 @@ export function VoiceDialog({
           <Mic size={23} />
         </div>
         <h2>{phase === 'review' ? 'Review what Genie heard' : 'Talk to Genie'}</h2>
+        {phase === 'ready' && (gemini || sarvam?.enabled || sarvam?.reason) && (
+          <div className="speechMethods" role="group" aria-label="Recognition method">
+            {browser && (
+              <button
+                type="button"
+                aria-pressed={method === 'browser'}
+                onClick={() => {
+                  choose('browser');
+                  report('');
+                }}
+              >
+                Browser
+              </button>
+            )}
+            {gemini && (
+              <button
+                type="button"
+                aria-pressed={method === 'gemini'}
+                onClick={() => {
+                  choose('gemini');
+                  report('');
+                }}
+              >
+                Google Gemini
+              </button>
+            )}
+            {(sarvam?.enabled || sarvam?.reason) && (
+              <button
+                type="button"
+                aria-pressed={method === 'sarvam'}
+                onClick={() => {
+                  choose('sarvam');
+                  report('');
+                }}
+              >
+                Sarvam
+              </button>
+            )}
+          </div>
+        )}
         {phase === 'review' ? (
           <>
             <label>
@@ -223,20 +316,24 @@ export function VoiceDialog({
             <button className="primary" disabled={!text.trim()} onClick={() => draft(text.trim())}>
               Use draft
             </button>
-            {budget?.enabled && (
+            {(browser || budget?.enabled) && (
               <button className="secondary" onClick={() => set('ready')}>
                 Record again
               </button>
             )}
           </>
-        ) : phase === 'ready' && !budget?.enabled ? (
+        ) : phase === 'ready' && method !== 'browser' && !budget?.enabled ? (
           <>
-            {budget ? (
-              <p role="status">{voiceError(503, budget.reason ?? 'disabled')}</p>
+            {status ? (
+              <p role="status">
+                {budget?.reason
+                  ? voiceError(503, budget.reason)
+                  : 'Speech recognition is unavailable. Use a supported browser on HTTPS or localhost, or continue typing.'}
+              </p>
             ) : (
               !error && <p role="status">Checking voice availability…</p>
             )}
-            {(budget || error) && (
+            {(status || error) && (
               <button
                 className="secondary"
                 onClick={() => {
@@ -254,40 +351,77 @@ export function VoiceDialog({
           </>
         ) : (
           <>
-            <label>
-              Spoken language
-              <select
-                aria-label="Spoken language"
-                disabled={phase !== 'ready'}
-                value={lang}
-                onChange={(e) => language(e.target.value)}
-              >
-                {Object.entries(languages).map(([code, title]) => (
-                  <option key={code} value={code}>
-                    {title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p>
-              Record for up to 20 seconds. Stop to send the clip to Sarvam. Close this window before
-              stopping to discard it.
-            </p>
+            {method === 'browser' ? (
+              <p>Speak in Indian English for up to 20 seconds. Your browser may process audio online.</p>
+            ) : method === 'gemini' ? (
+              <p>
+                Record a new clip in English or Hinglish. Stopping or reaching 20 seconds sends the clip to
+                Google Gemini for transcription. Close while recording to discard it.
+              </p>
+            ) : (
+              <>
+                <label>
+                  Spoken language
+                  <select
+                    aria-label="Spoken language"
+                    disabled={phase !== 'ready'}
+                    value={lang}
+                    onChange={(e) => language(e.target.value)}
+                  >
+                    {Object.entries(languages).map(([code, title]) => (
+                      <option key={code} value={code}>
+                        {title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p>
+                  Record for up to 20 seconds. Stop to send the clip to Sarvam. Close this window before
+                  stopping to discard it.
+                </p>
+              </>
+            )}
+            {phase === 'ready' && (
+              <div className="voiceOptions">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={autoSearch}
+                    onChange={(event) => setAutoSearch(event.target.checked)}
+                  />
+                  Send food searches automatically
+                </label>
+                <p>
+                  {autoSearch
+                    ? 'Cart changes and approvals still need your review.'
+                    : 'Review every transcript before sending.'}
+                </p>
+              </div>
+            )}
             {phase === 'ready' ? (
               <button className="primary" onClick={start}>
                 <Mic size={18} />
-                Start recording
+                {method === 'browser'
+                  ? 'Start listening'
+                  : method === 'gemini'
+                    ? 'Record with Gemini'
+                    : 'Start recording'}
               </button>
             ) : phase === 'recording' ? (
               <button
                 className="primary"
                 onClick={() => {
+                  if (method === 'browser') {
+                    set('waiting');
+                    session.current?.stop();
+                    return;
+                  }
                   const r = recorder.current;
                   if (r?.state === 'recording') r.stop();
                 }}
               >
                 <Square size={14} fill="currentColor" />
-                Stop recording · {seconds}s
+                {method === 'browser' ? 'Stop listening' : 'Stop recording · ' + seconds + 's'}
               </button>
             ) : (
               <p role="status">
@@ -298,8 +432,9 @@ export function VoiceDialog({
         )}
         {budget?.limit != null && budget.remaining != null && (
           <small className="voiceBudget">
-            {budget.remaining} of {budget.limit} server attempts left. Transcribing and listening each use
-            one. Failed attempts count.
+            {budget.remaining} of {budget.limit} server attempts left.{' '}
+            {method === 'gemini' ? 'Each Gemini clip uses one.' : 'Transcribing and listening each use one.'}{' '}
+            Failed attempts count.
           </small>
         )}
         {error && !(budget?.reason === 'request_limit' && error === limitMessage) && (
@@ -310,7 +445,88 @@ export function VoiceDialog({
   );
 }
 
-export function Listen({ token, reply }: { token: string; reply: string }) {
+type Reply = { token: string; reply: string };
+
+export function Listen({ token, reply, sarvam }: Reply & { sarvam: boolean }) {
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const utterance = useRef<SpeechSynthesisUtterance | null>(null);
+  function stop() {
+    const current = utterance.current;
+    if (!current) return;
+    utterance.current = null;
+    current.onend = current.onerror = null;
+    window.speechSynthesis.cancel();
+  }
+  useEffect(() => {
+    const hide = () => {
+      if (document.hidden) {
+        stop();
+        setPlaying(false);
+      }
+    };
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      document.removeEventListener('visibilitychange', hide);
+      stop();
+    };
+  }, [reply, token]);
+  function toggle() {
+    if (playing) {
+      stop();
+      setPlaying(false);
+      return;
+    }
+    try {
+      const synth = window.speechSynthesis;
+      const speech = new SpeechSynthesisUtterance(spokenReply(reply));
+      speech.lang = 'en-IN';
+      const voices = synth.getVoices?.() ?? [];
+      const indian = voices.filter((v) => v.lang.replace('_', '-').toLowerCase() === 'en-in');
+      const preferred = indian.find((v) => v.localService) ?? indian[0];
+      if (preferred) speech.voice = preferred;
+      speech.onend = () => {
+        utterance.current = null;
+        setPlaying(false);
+      };
+      speech.onerror = () => {
+        utterance.current = null;
+        setPlaying(false);
+        setFailed(true);
+      };
+      utterance.current = speech;
+      setPlaying(true);
+      synth.speak(speech);
+    } catch {
+      stop();
+      setPlaying(false);
+      setFailed(true);
+    }
+  }
+  if (!canSpeak() || failed) {
+    if (sarvam) return <SarvamListen token={token} reply={reply} />;
+    return (
+      <div className="listenRow" role="status">
+        Audio unavailable. You can still read the reply above.
+      </div>
+    );
+  }
+  return (
+    <div className="listenRow">
+      <button
+        type="button"
+        aria-pressed={playing}
+        title="Read the latest reply in Indian English"
+        onClick={toggle}
+      >
+        {playing ? <Square size={13} /> : <Volume2 size={16} />}
+        {playing ? 'Stop audio' : 'Listen'}
+      </button>
+    </div>
+  );
+}
+
+function SarvamListen({ token, reply }: Reply) {
   const [phase, set] = useState<'idle' | 'loading' | 'speaking'>('idle');
   const [error, report] = useState('');
   const ref = useRef<{ audio: HTMLAudioElement; controller: AbortController; url?: string } | null>(null);
@@ -336,7 +552,8 @@ export function Listen({ token, reply }: { token: string; reply: string }) {
     report('');
     set('loading');
     try {
-      const available = await checkVoice(controller.signal);
+      const state = await checkVoice(controller.signal);
+      const available = state.sarvam ?? state;
       if (!available.enabled) throw new Error(voiceError(503, available.reason ?? 'disabled'));
       const res = await fetch('/api/voice/speak', {
         method: 'POST',

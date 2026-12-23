@@ -1,5 +1,13 @@
 # Progress
 
+## Conversational edits and spelling · 23 December 2026 IST
+
+Reproduced three failures on the previous controller. “Double it” left a ₹272 Chilli Paneer (Combo) at one portion, and both “doas” and “dossa” failed to suggest Dosa. The new controller uses the current cart line, updates through authenticated MCP and requests a new preview. Two portions cost ₹544. Doubling again would exceed the ₹1,000 budget, so the cart stays at two. Accepting a spelling only searches. It never approves an earlier checkout.
+
+Applied independently to a clean copy of 2b33d22. Typecheck, production build, 234 Vitest checks, all 18 Chromium scenarios and all eight local release groups passed. The optional legacy SQLite import check was skipped. Browser coverage includes the correction and over-budget doubling flows at 390 and 1360 pixels. The tests used isolated PostgreSQL, simulated orders and no external model or voice calls. Deployment remains separate.
+
+The local evaluation of IDs 1–25 still had 20 passes, 3 failures with no eligible result (5, 15 and 20), and 2 manual reviews (2 and 6). No constraint violations were detected. The 25 requests averaged 2.40 tool calls and 101.88 ms, with p95 of 264 ms. Observed model calls and tokens were zero. Cost was unpriced.
+
 ## Release candidate based on 37dff25 · 23 December 2026 IST
 
 - M2–M4 now support restaurant-specific menu questions, conversational dish searches, narrower follow-ups, expired-list checks and a separate approval to replace the basket. M5 validates the entire replacement inside one PostgreSQL transaction. The eight tool names are unchanged.

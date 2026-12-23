@@ -1,6 +1,6 @@
 # Twenty-minute Twiggy Genie rehearsal
 
-Use these notes to practise, then explain each choice in your own words. Use [the deployed demo](https://twiggy-genie-l3on.onrender.com) and set `$base = 'https://twiggy-genie-l3on.onrender.com'` in PowerShell. Explain that this deployment uses the catalogue and MCP tools with the external model planner and voice disabled. Before presenting, open the web app in an incognito window and warm up the first request. Prepare a second terminal with `npm.cmd run release:check -- --base $base --revision (git rev-parse HEAD)`. Close all tabs or terminal windows showing tokens. These are simulated orders.
+Use these notes to practise, then explain each choice in your own words. Use [the deployed demo](https://twiggy-genie-l3on.onrender.com) and set `$base = 'https://twiggy-genie-l3on.onrender.com'` in PowerShell. Explain that this deployment uses the catalogue and MCP tools with the external model planner and cloud voice disabled. Before presenting, open the web app in an incognito window and warm up the first request. Prepare a second terminal with `npm.cmd run release:check -- --base $base --revision (git rev-parse HEAD)`. Close all tabs or terminal windows showing tokens. These are simulated orders.
 
 ## 00–03 • What a real user can do
 
@@ -42,7 +42,7 @@ The first filter fix improved the same 25 supplied intents from 6 passes to 20 w
 
 ## 18–20 • Bonus and limitations
 
-In a fresh demo choose **Try Hinglish**, send it, type **pehla wala add karo**, then **nahi**. Verify no purchase. Show **Ideas for now**. Explain that **My usual** revalidates the current user's past delivered items against today's restrictions. Voice and provider fallback are disabled. Mention your actual host, last public check and model evidence only after verifying them.
+In a fresh demo choose **Try Hinglish**, send it, type **pehla wala add karo**, then **nahi**. Verify no purchase. Show **Ideas for now**. Explain that **My usual** revalidates the current user's past delivered items against today's restrictions. On a supported browser, dictate “Show masala dosa and pav bhaji”. Check that one message appears automatically. Compare the two restaurant IDs and explain why Genie asks you to choose before adding. Play the answer using **Listen**. Explain why even a spoken “yes” needs review and a separate Send action. Cloud speech and provider fallback are disabled. Mention your actual host, last public check and model evidence only after verifying them.
 
 ## Five questions to answer from the code
 

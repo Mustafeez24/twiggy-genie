@@ -1,4 +1,6 @@
-import { browsePhrase, refine } from './browse.js';
+import { adjustment, lineNumber, smartPick, type Adjustment } from './follow-ups.js';
+import { suggestDish } from './spelling.js';
+import { browsePhrase, refine, type Topic } from './browse.js';
 import { isDosaQuery } from '../food-query.js';
 import { mealWindow } from './suggestions.js';
 import { command, mixed, mixedSearch, localize } from './hinglish.js';
@@ -36,6 +38,29 @@ type Dish = {
   eta_minutes: number;
   spice_level: number;
 };
+const conflicts: Record<string, RegExp> = {
+  egg: /\beggs?\b/,
+  shellfish: /\b(?:prawns?|shrimp|crab|lobster)\b/,
+  dairy: /\b(?:paneer|milk|butter)\b/,
+  peanut: /\bpeanuts?\b/,
+};
+const topicName = (t: Topic) => ('query' in t ? t.query : t.cuisine);
+function interleave(groups: Dish[][]) {
+  const seen = new Set<string>();
+  const result: Dish[] = [];
+  const queues = groups.map((group) => [...group]);
+  while (queues.some((queue) => queue.length)) {
+    for (const queue of queues) {
+      while (queue.length && seen.has(queue[0].id)) queue.shift();
+      const dish = queue.shift();
+      if (!dish) continue;
+      seen.add(dish.id);
+      result.push(dish);
+    }
+  }
+  return result;
+}
+
 type Preview = Cart & {
   restaurant_name: string;
   confirmation_id: string;
@@ -50,10 +75,23 @@ export type Memory = {
   hinglish?: boolean;
   pending?: Pending;
   shownCartVersion?: number;
+  correction?: {
+    prompt: string;
+    filters: Search;
+    topics?: Topic[];
+    servings: number;
+    session: string;
+    version: number;
+    expires: number;
+  };
+  adjustLine?: { change: Adjustment; session: string; version: number; expires: number };
   choicesVersion?: number;
   search?: Search;
+  topics?: Topic[];
+  offset?: number;
+  variety?: boolean;
   switchOffer?: { id: string; count: number; session: string; version: number; expires: number };
-  related?: { prompt: string; filters: Search; servings: number };
+  related?: { prompt: string; filters: Search; servings: number; topics?: Topic[] };
   choices?: (Dish & { servings?: number })[];
   limits?: Limits;
   order?: string;
@@ -133,6 +171,26 @@ function shortCount(message: string) {
   return { amount, bare: !match[1] && !match[3] };
 }
 
+// "Make first 2" selects ONE displayed option with an explicit portion count.
+// Never interpret the ordinal as a cart position, or "add first two" as a quantity.
+function optionPortions(text: string) {
+  const forward =
+    /^(?:please )?make (?:the )?(?:option |#)?(first|second|third|1st|2nd|3rd|\d+)(?: one| option)? (?:x ?|× ?|to )?(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)(?: plates?| servings?| portions?)?(?: please)?$/.exec(
+      text,
+    );
+  const reverse =
+    /^(?:please )?(?:add|take|order|give me) (\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)(?: plates?| servings?| portions?)? of (?:the )?(?:option |#)?(first|second|third|1st|2nd|3rd|\d+)(?: one| option)?(?: please)?$/.exec(
+      text,
+    );
+  if (!forward && !reverse) return;
+  const ordinal = forward?.[1] ?? reverse![2];
+  const count = forward?.[2] ?? reverse![1];
+  const index = (parseInt(ordinal, 10) || ['', 'first', 'second', 'third'].indexOf(ordinal)) - 1;
+  const amount = shortCount(count)?.amount;
+  if (!amount) throw new Guidance('How many would you like, from 1 to 20?');
+  return { index, amount, set: !!forward };
+}
+
 function target(lines: Line[], text: string) {
   if (!lines.length) throw new Guidance('Your cart is empty. Which dish would you like?');
   if (lines.length === 1) return lines[0];
@@ -158,7 +216,7 @@ export async function runTurn(input: Input) {
     /\b(under|below|within|up to) (?:a |one )?(?:thousand|hazaar|hazar)\b/gi,
     '$1 1000',
   );
-  const s = message.toLowerCase();
+  const s = message.trim().toLowerCase().replace(/\s+/g, ' ');
   let cart = await tools.call<Cart>('view_cart');
   let limits = tighten(cart.constraints, last.limits ?? {}, explicitLimits(message));
   let tokens = 0;
@@ -186,11 +244,21 @@ export async function runTurn(input: Input) {
     return preview();
   }
 
-  async function select(choice: Dish & { servings?: number }): Promise<Memory> {
+  async function select(choice: Dish & { servings?: number }, set = false): Promise<Memory> {
     if (last.choicesVersion !== cart.version)
       throw new Guidance('Your cart changed since those suggestions. Please search again.');
     const count = choice.servings ?? 1;
     if (cart.restaurant_id && cart.restaurant_id !== choice.restaurant_id) {
+      const cap = Math.min(user.budget, limits.max_total ?? Infinity);
+      if (choice.price * count > cap)
+        throw new Guidance(
+          'That replacement would cost ₹' +
+            choice.price * count +
+            ', above your ₹' +
+            cap +
+            ' limit. Your cart is unchanged.',
+          'over_budget',
+        );
       return {
         text:
           'Your current cart is from ' +
@@ -213,9 +281,61 @@ export async function runTurn(input: Input) {
         },
       };
     }
-    return edit('add', choice.id, count);
+    const alreadyInCart = cart.lines.some((line) => line.dish_id === choice.id);
+    return edit(set && alreadyInCart ? 'set' : 'add', choice.id, count);
+  }
+  // Questions about a dish name and edits never grant permission to place an order.
+  const correction = last.correction;
+  const acceptsSpelling =
+    correction &&
+    (/^(?:yes|yes please|yep|yeah|yes show me|show me|ok|okay|sure|haan|han|हाँ|हां)[.!।]*$/.test(s) ||
+      s === correction.prompt.toLowerCase() ||
+      s === correction.filters.query);
+  function current(offer: { session: string; version: number; expires: number }) {
+    return offer.session === user.session && offer.version === cart.version && offer.expires > Date.now();
+  }
+  async function adjust(change: Adjustment, position?: number): Promise<Memory> {
+    if (
+      (last.shownCartVersion != null && last.shownCartVersion !== cart.version) ||
+      (input.review && input.review !== last.pending?.turn)
+    )
+      throw new Guidance('Your cart changed. Please review the cart again.');
+    if (!cart.lines.length) throw new Guidance('Your cart is empty. Which dish would you like?');
+    if (change.name) position = lineNumber(change.name, cart.lines);
+    if (position == null && !change.name && cart.lines.length === 1) position = 0;
+    const line = position == null ? undefined : cart.lines[position];
+    if (!line) {
+      const names = cart.lines.map((l, i) => i + 1 + ') ' + l.name + ' × ' + l.quantity).join(', ');
+      return {
+        text: 'Which cart item should I change? ' + names + '. Reply with the item number.',
+        adjustLine: {
+          change: { multiply: change.multiply, delta: change.delta },
+          session: user.session,
+          version: cart.version,
+          expires: Date.now() + 300000,
+        },
+      };
+    }
+    const next = line.quantity * change.multiply + change.delta;
+    if (!Number.isInteger(next))
+      throw new Guidance('I can only order whole portions. How many would you like?');
+    if (next < 1 || next > 20 || next === line.quantity)
+      throw new Guidance('Choose a quantity from 1 to 20. To delete an item, use Remove.');
+    return edit('set', line.dish_id, next);
   }
   async function decide(): Promise<Memory> {
+    if (acceptsSpelling && (!current(correction) || input.review))
+      throw new Guidance('That spelling suggestion is no longer current. Which dish should I look for?');
+    if (correction && refusal.test(s))
+      return { text: 'Okay, I left your cart unchanged. Which dish did you mean?' };
+    if (last.adjustLine && !refusal.test(s) && !yes.test(normalized)) {
+      const position = lineNumber(s, cart.lines);
+      if (position != null) {
+        if (!current(last.adjustLine))
+          throw new Guidance('Your cart changed or the request expired. Please review your cart again.');
+        return adjust(last.adjustLine.change, position);
+      }
+    }
     if (/^switch restaurant[.!]?$/.test(s)) {
       const offer = last.switchOffer;
       if (
@@ -231,7 +351,7 @@ export async function runTurn(input: Input) {
       throw new Guidance('कौन सा ingredient avoid करना है? Please clarify before I search.');
     if (yes.test(s) && !yes.test(normalized))
       throw new Guidance('Please review the cart and confirm explicitly.');
-    if (yes.test(normalized)) {
+    if (!acceptsSpelling && yes.test(normalized)) {
       const p = last.pending;
       if (p && publicReview(last, user.session) && input.review && input.review !== p.turn)
         return { ...last, text: 'That approval was for an older review. ' + last.text };
@@ -313,6 +433,135 @@ export async function runTurn(input: Input) {
       .trim()
       .replace(/[.!।]+$/, '')
       .replace(/\s+/g, ' ');
+    if (
+      /^(?:hi|hey|hello|namaste|hola)(?: genie)?[?]?$|^(?:help|menu|what can you do|what can i order|what do you have|show me the menu)[?]?$/.test(
+        selection,
+      )
+    )
+      return {
+        text:
+          'I can look up dishes in ' +
+          user.city +
+          ', compare prices and edit your cart. Try “dosa under ₹300” or “something spicy”. What would you like?',
+      };
+    if (/^(?:thanks|thank you|thanks genie|thank you genie)$/.test(selection))
+      return {
+        text:
+          'You’re welcome!' +
+          (cart.lines.length ? ' Your cart is saved. Ask me to review it when you’re ready.' : ''),
+      };
+    if (
+      /^(?:what(?: is|’s|'s) (?:my |the )?(?:total|bill|cart total)|how much(?: is (?:it|that|the total|my cart))?|(?:show )?(?:my )?(?:bill|total))[?]?$/.test(
+        selection,
+      )
+    )
+      return {
+        text: cart.lines.length
+          ? 'Your cart totals ₹' +
+            cart.total +
+            ' for ' +
+            cart.lines.reduce((sum, l) => sum + l.quantity, 0) +
+            (cart.lines.length === 1 && cart.lines[0].quantity === 1 ? ' portion.' : ' portions.') +
+            ' Ask for a review when you’re ready.'
+          : 'Your cart is empty.',
+        shownCartVersion: cart.version,
+      };
+    if (
+      /^(?:how much (?:is|would it be|would it cost|will it cost)(?: for)? (?:if (?:i|we) )?(?:double(?: it| that)?|twice as much)|what if (?:i|we) double it)[?]?$/.test(
+        selection,
+      ) &&
+      cart.lines.length === 1
+    ) {
+      const total = cart.total * 2;
+      const budget = Math.min(user.budget, limits.max_total ?? Infinity);
+      return {
+        text:
+          'Double would cost ₹' +
+          total +
+          (total > budget ? ', above your ₹' + budget + ' limit' : '') +
+          '. I left your cart unchanged.',
+        shownCartVersion: cart.version,
+      };
+    }
+    const requested = optionPortions(selection);
+    if (requested) {
+      const choice = last.choices?.[requested.index];
+      if (!choice) throw new Guidance('Which option do you mean? Please show the dish list again.');
+      return select({ ...choice, servings: requested.amount }, requested.set);
+    }
+    const change = adjustment(selection);
+    if (change) {
+      if (last.choices?.length && !change.name) {
+        if (last.choicesVersion !== cart.version)
+          throw new Guidance('Your cart changed. Please search again.');
+        if (cart.lines.length)
+          return {
+            text: 'Do you mean a dish in your cart or a new option? Review your cart or select an option first.',
+          };
+        const choices = last.choices.map((c) => ({
+          ...c,
+          servings: (c.servings ?? 1) * change.multiply + change.delta,
+        }));
+        if (choices.some((c) => !Number.isInteger(c.servings) || c.servings < 1 || c.servings > 20))
+          throw new Guidance('How many whole portions would you like, from 1 to 20?');
+        return {
+          text: 'Which option would you like ' + choices[0].servings + ' of?',
+          choices,
+          choicesVersion: cart.version,
+          offset: last.offset,
+          search: last.search,
+          topics: last.topics,
+          variety: last.variety,
+        };
+      }
+      return adjust(change);
+    }
+    if (last.choices?.length) {
+      const pick = smartPick(selection, last.choices);
+      if (pick) {
+        if (last.choicesVersion !== cart.version)
+          throw new Guidance('Your cart changed. Please search again.');
+        if (pick.select && pick.ids.length === 1) return select(last.choices[pick.ids[0]]);
+        const matches = pick.ids.map((i) => {
+          const d = last.choices![i];
+          return (
+            'Option ' +
+            (i + 1) +
+            ' · ' +
+            d.name +
+            ' · ₹' +
+            d.price * (d.servings ?? 1) +
+            ' · ' +
+            d.eta_minutes +
+            ' min'
+          );
+        });
+        return {
+          choices: last.choices,
+          search: last.search,
+          topics: last.topics,
+          variety: last.variety,
+          offset: last.offset,
+          choicesVersion: cart.version,
+          text:
+            'Among those choices, ' +
+            (matches.length > 1 ? 'there’s a tie for ' : 'the ') +
+            pick.metric +
+            ' — ' +
+            matches.join(' / ') +
+            '. Which option would you like?',
+        };
+      }
+      const selected =
+        /^(?:i(?:’|'| wi)ll (?:have|take|go with)|go with|let(?:’|')?s go with|let me have|i want|give me|can you add|please get me) (?:the )?(?:option )?(first|second|third|last|[123])(?: one| option)?(?: please)?$/.exec(
+          selection,
+        );
+      if (selected) {
+        const i = lineNumber(selected[1], last.choices);
+        if (i == null || !last.choices[i]) throw new Guidance('Which of the listed options would you like?');
+        return select(last.choices[i]);
+      }
+    }
     const group =
       /^(?:please )?(?:add|select|take|choose|order) (?:the )?(all(?: (?:of them|three|3|two|2))?|both)(?: options| dishes| items)?(?: to (?:my |the )?cart)?(?: please)?$/.exec(
         selection,
@@ -336,7 +585,15 @@ export async function runTurn(input: Input) {
         !numbered &&
         ((/three|3|teeno|tino/.test(wanted) && list.length !== 3) ||
           (/both|two|2|dono/.test(wanted) && list.length !== 2));
-      const clarify = (text: string) => ({ text, choices: list, choicesVersion: last.choicesVersion });
+      const clarify = (text: string) => ({
+        text,
+        choices: list,
+        choicesVersion: last.choicesVersion,
+        search: last.search,
+        topics: last.topics,
+        offset: last.offset,
+        variety: last.variety,
+      });
       if (countMismatch || new Set(positions).size !== positions.length || positions.some((n) => !list[n]))
         return clarify('Which of the listed options would you like? Use each option number once.');
       const chosen = positions.map((n) => list[n]);
@@ -377,6 +634,8 @@ export async function runTurn(input: Input) {
             text: 'Which option would you like ' + amount + ' of?',
             choicesVersion: last.choicesVersion,
             search: last.search,
+            topics: last.topics,
+            variety: last.variety,
             choices: last.choices.map((d) => ({ ...d, servings: amount })),
           };
         }
@@ -398,6 +657,8 @@ export async function runTurn(input: Input) {
     if (qty != null && (qty < 1 || qty > 20)) throw new Guidance('How many would you like, from 1 to 20?');
     if (/\b(?:make (?:it|them|that)|set (?:it )?to|quantity|change (?:it )?to)\b/.test(s) && qty != null)
       return edit('set', target(cart.lines, s).dish_id, qty);
+    if (/^remove (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/.test(s))
+      throw new Guidance('Which cart item should I change? Use “one less” or the quantity buttons.');
     if (/^remove\b/.test(s)) {
       const id = s.match(/\bd\d{4}\b/i)?.[0].toUpperCase();
       const line = id ? cart.lines.find((l) => l.dish_id === id) : target(cart.lines, s);
@@ -443,13 +704,28 @@ export async function runTurn(input: Input) {
     const venue = (venueOnly?.[1] ?? /\bfrom ([a-z][a-z &’'-]{1,65} \d+)\b/.exec(s)?.[1])
       ?.trim()
       .replace(/\.$/, '');
-    const related = last.related?.prompt.toLowerCase() === s ? last.related : undefined;
-    const refined =
-      !related && !swap && last.choices?.length && last.choicesVersion === cart.version
+    const related = acceptsSpelling
+      ? correction
+      : last.related?.prompt.toLowerCase() === s
+        ? last.related
+        : undefined;
+    const more =
+      /^(?:more|show more|show me more|more options|show (?:me )?more (?:options|dishes)|next|next three|what else|anything else|other options|aur dikhao|kuch aur dikhao)[?]?$/.test(
+        selection,
+      );
+    if (more && (!last.search || !last.choices?.length || last.choicesVersion !== cart.version))
+      throw new Guidance('Which dish or cuisine should I find more options for?');
+    const offset = more ? (last.offset ?? 0) + (last.choices?.length ?? 0) : 0;
+    const refined = more
+      ? last.search
+      : !related && !swap && last.choices?.length && last.choicesVersion === cart.version
         ? refine(message, last.search)
         : undefined;
+    const literalPhrase = !related && !swap && !venue && !refined ? browsePhrase(message, true) : undefined;
+    const topics = related?.topics ?? (refined ? last.topics : literalPhrase?.topics);
+    // Compare named dishes through MCP even if the optional planner is enabled.
     const phrase =
-      input.noModel && !related && !swap && !venue && !refined ? browsePhrase(message) : undefined;
+      input.noModel || topics || (!wantsItem && literalPhrase?.conversational) ? literalPhrase : undefined;
     const count =
       related?.servings ??
       (refined ? last.choices?.[0]?.servings : undefined) ??
@@ -457,9 +733,36 @@ export async function runTurn(input: Input) {
       phrase?.servings ??
       source?.quantity ??
       1;
+    const suggestion = suggestDish(literalPhrase?.filters.query);
+    const corrected = literalPhrase?.topics?.map((topic) => {
+      const fix = 'query' in topic && suggestDish(topic.query);
+      return fix ? { query: fix } : topic;
+    });
+    const fixList = corrected?.some((item, index) => item !== literalPhrase?.topics?.[index]);
+    const suggestedText = suggestion ?? (fixList ? corrected?.map(topicName).join(' and ') : undefined);
+    if (suggestedText && literalPhrase) {
+      const display = suggestedText.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+      const servings = qty ?? literalPhrase.servings ?? 1;
+      const prompt = 'Show ' + display;
+      return {
+        text:
+          'Did you mean “' +
+          display +
+          '”? Reply “yes” to see matching dishes or type a different name. Your cart is unchanged.',
+        correction: {
+          prompt,
+          filters: suggestion ? { ...literalPhrase.filters, query: suggestion } : literalPhrase.filters,
+          topics: corrected,
+          servings,
+          session: user.session,
+          version: cart.version,
+          expires: Date.now() + 300000,
+        },
+      };
+    }
     const remaining =
       Math.min(user.budget, limits.max_total ?? Infinity) - cart.total + (source?.line_total ?? 0);
-    if (wantsItem && remaining <= 0)
+    if (!topics && wantsItem && remaining <= 0)
       throw new Guidance('This exceeds your limit. Which item should I reduce?');
     if (!tools.names.has('search_restaurants')) throw new Guidance('Search is unavailable right now.');
     const menuRequest = /^(?:show(?: me)? )?(?:the )?menu (?:for |at |of )?(r\d{3})[.!?]?$/.exec(s);
@@ -490,19 +793,15 @@ export async function runTurn(input: Input) {
         ? literalSearch
         : undefined;
     const exclusions = tighten(limits, { allergens: user.allergens }).allergens ?? [];
-    if (namedDish && !swap && !venue && !related) {
-      const conflict = [
-        { name: 'egg', pattern: /\beggs?\b/ },
-        { name: 'shellfish', pattern: /\b(?:prawns?|shrimp|crab|lobster)\b/ },
-        { name: 'dairy', pattern: /\b(?:paneer|milk|butter)\b/ },
-      ].find((item) => exclusions.includes(item.name) && item.pattern.test(namedDish));
+    if (namedDish && !topics && !swap && !venue && !related) {
+      const conflict = exclusions.find((label) => conflicts[label]?.test(namedDish));
       if (conflict)
         return {
           text:
             'I can’t offer ' +
             namedDish +
             ' because you avoid ' +
-            conflict.name +
+            conflict +
             '. Which other dish would you like me to check?',
         };
     }
@@ -520,6 +819,7 @@ export async function runTurn(input: Input) {
       f = { restaurant_id };
     } else if (related) f = related.filters;
     else if (refined) f = refined;
+    else if (topics && phrase) f = phrase.filters;
     else if (timed || usual) f = {};
     else if (venueOnly && venue) f = { query: venue };
     else if (groupDish) f = groupDish;
@@ -575,7 +875,7 @@ export async function runTurn(input: Input) {
     }
     // A planner may preserve extra filters but must not replace an explicit dish
     // with a generic category or a restaurant before an add.
-    if (wantsItem && !swap && !venue) {
+    if (!topics && wantsItem && !swap && !venue) {
       const literal = quickSearch(
         s.replace(
           /^(?:please |can you |could you )?(?:order|add|get me|bring me|i want|i’ll have|i'll have)\s+(?:\d+\s+)?/,
@@ -587,19 +887,45 @@ export async function runTurn(input: Input) {
     limits = tighten(limits, f.constraints ?? {}, { veg: f.veg === true });
     if (usedBackup) notice = 'Backup search · please choose an option.\n';
     const cap = Math.min(user.budget, limits.max_total ?? Infinity);
-    const available = cap - (wantsItem || usual || timed ? cart.total - (source?.line_total ?? 0) : 0);
+    const withinCart = (wantsItem && !topics) || usual || timed;
+    const available = cap - (withinCart ? cart.total - (source?.line_total ?? 0) : 0);
     const eta = s.match(/(\d+)\s*min(?:ute)?s?\b/);
     const find = (extra: Record<string, string> = {}) =>
       tools.call<Dish[]>('search_restaurants', {
         ...extra,
         ...f,
         constraints: limits,
-        ...(cart.restaurant_id && (wantsItem || usual || timed) ? { restaurant_id: cart.restaurant_id } : {}),
+        ...(cart.restaurant_id && withinCart ? { restaurant_id: cart.restaurant_id } : {}),
         ...(eta ? { max_eta: Math.min(Number(eta[1]), f.max_eta ?? Infinity) } : {}),
         max_price: Math.max(0, Math.min(f.max_price ?? Infinity, Math.floor(available / count))),
       });
     let candidates: Dish[];
-    if (usual) {
+    let pageSize = 3;
+    if (topics) {
+      // One authenticated search per subject. A popular first dish cannot crowd out
+      // later subjects. Keep pagination deterministic without caching old prices.
+      const groups: Dish[][] = [];
+      const missing: string[] = [];
+      for (const topic of topics) {
+        const name = topicName(topic);
+        const excluded = exclusions.some((label) => conflicts[label]?.test(name));
+        const matches = excluded ? [] : await find(topic);
+        if (matches.length) groups.push(matches);
+        else missing.push(name);
+      }
+      if (missing.length)
+        notice =
+          'No eligible match for ' +
+          missing.join(', ') +
+          ' in ' +
+          user.city +
+          ' within ₹' +
+          cap +
+          ' with your current filters.\n';
+      if (!groups.length) return { text: notice + 'Which other dishes should I check?' };
+      candidates = interleave(groups);
+      pageSize = groups.length;
+    } else if (usual) {
       const history = await input.favorites();
       if (!history.length)
         return {
@@ -631,15 +957,38 @@ export async function runTurn(input: Input) {
         notice = window.meal + ' · other open kitchens within your budget.\n';
       }
     } else candidates = await find();
+    // Keep the cheapest eligible example of each dish first on a general
+    // recommendation. Retain every variant and use the same order on "more".
+    const variety = refined
+      ? last.variety
+      : !topics && (!!f.cuisine || f.query === 'indian' || (!!phrase?.conversational && !f.query));
+    if (variety) {
+      const seen = new Set<string>();
+      const unique: Dish[] = [];
+      const variants: Dish[] = [];
+      for (const dish of candidates) {
+        const name = dish.name.replace(/ \((?:regular|large|combo|special)\)$/i, '').toLowerCase();
+        (seen.has(name) ? variants : unique).push(dish);
+        seen.add(name);
+      }
+      candidates = unique.concat(variants);
+    }
     const options = candidates
       .filter((d) => d.id !== source?.dish_id && (!venue || d.restaurant_name.toLowerCase() === venue))
-      .slice(0, 3);
+      .slice(offset, offset + pageSize);
+    if (topics && new Set(options.map((item) => item.restaurant_id)).size > 1)
+      notice += 'These are from different restaurants. Choose one restaurant per order.\n';
+    if (!options.length && more)
+      return {
+        ...last,
+        text: 'Those are all the matches I can show with these filters. Which dish would you like to try next?',
+      };
     if (!options.length && venue)
       return {
         text: 'I couldn’t find a match at that restaurant in your city with these filters. Which restaurant should I check instead?',
       };
     // A separate browse action can widen only the dish name. Never select a substitute.
-    if (!options.length && f.query && !venue && !swap && !related && !usedBackup) {
+    if (!options.length && f.query && !venue && !swap && (!related || acceptsSpelling) && !usedBackup) {
       const name = f.query.trim().toLowerCase();
       const protein = user.diet === 'nonveg' && !limits.veg && /\bchicken\b/.test(name);
       let alternative: string | undefined;
@@ -699,10 +1048,25 @@ export async function runTurn(input: Input) {
             ? ' with your ingredient restrictions. Which other dish should I check?'
             : ' and your current filters. Would you like a different dish?'),
       };
-    if (wantsItem && !venueOnly && !usedBackup && !usual && !filtered && !groupDish && !dosaBrowse && !phrase)
+    if (
+      !topics &&
+      !related &&
+      !more &&
+      wantsItem &&
+      !venueOnly &&
+      !usedBackup &&
+      !usual &&
+      !filtered &&
+      !groupDish &&
+      !dosaBrowse &&
+      !phrase
+    )
       return edit(swap ? 'swap' : 'add', options[0].id, count, source?.dish_id);
     return {
       choicesVersion: cart.version,
+      offset,
+      variety,
+      topics,
       search: !venue && !timed && !usual && !swap ? f : undefined,
       choices: options.map((d) => ({ ...d, servings: count })),
       text:

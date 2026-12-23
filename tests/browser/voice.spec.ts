@@ -16,8 +16,16 @@ test('Hinglish works with all providers off', async ({ page }) => {
   await expect(page.locator('.answer').last()).toContainText('Order नहीं हुआ');
 });
 
+// Exercise the existing Sarvam fallback even on browsers with native speech support.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    for (const key of ['SpeechRecognition', 'webkitSpeechRecognition', 'speechSynthesis'])
+      Object.defineProperty(window, key, { value: undefined, configurable: true });
+  });
+});
+
 for (const width of [390, 1360])
-  test('voice review before sending and audio controls at ' + width + 'px', async ({ page }) => {
+  test('Sarvam voice search, protected consent and audio controls at ' + width + 'px', async ({ page }) => {
     await page.setViewportSize({ width, height: 830 });
     await page.route('**/api/voice/status', (r) => r.fulfill({ json: { enabled: true } }));
     let clips = 0,
@@ -78,18 +86,24 @@ for (const width of [390, 1360])
     const btn = (name: string) => page.getByRole('button', { name, exact: true });
     const record = async () => {
       await btn('Voice input').click();
+      if (width === 1360)
+        await page.getByRole('checkbox', { name: 'Send food searches automatically' }).uncheck();
       await btn('Start recording').click();
       await page.getByRole('button', { name: /Stop recording/ }).click();
     };
     const input = page.getByLabel('Message Genie');
     await record();
     const transcript = page.getByLabel('Your transcript');
-    await expect(transcript).toHaveValue('masala dosa dikhao');
-    await transcript.fill('Show masala dosa');
-    await btn('Use draft').click();
-    await expect(input).toHaveValue('Show masala dosa');
-    await expect(page.locator('.mine')).toHaveCount(0);
-    await input.press('Enter');
+    if (width === 1360) {
+      await expect(transcript).toHaveValue('masala dosa dikhao');
+      await transcript.fill('Show masala dosa');
+      await btn('Use draft').click();
+      await expect(input).toHaveValue('Show masala dosa');
+      await expect(page.locator('.mine')).toHaveCount(0);
+      await input.press('Enter');
+    } else {
+      await expect(page.locator('.mine')).toHaveText('masala dosa dikhao');
+    }
     await expect(page.locator('.result').first()).toBeVisible();
     await btn('Listen').click();
     await expect(page.getByText(/Too many voice requests/)).toBeVisible();
@@ -119,9 +133,7 @@ for (const width of [390, 1360])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
-test('an exhausted server prevents recording or playback, even in an already open tab', async ({
-  page,
-}) => {
+test('an exhausted server prevents recording or playback, even in an already open tab', async ({ page }) => {
   let remaining = 1,
     uploads = 0;
   await page.route('**/api/voice/status', (r) =>
@@ -163,9 +175,7 @@ test('real MediaRecorder upload reports a sanitized provider error and refreshes
   page,
 }) => {
   let remaining = 2;
-  await page.route('**/api/voice/status', (r) =>
-    r.fulfill({ json: { enabled: true, limit: 2, remaining } }),
-  );
+  await page.route('**/api/voice/status', (r) => r.fulfill({ json: { enabled: true, limit: 2, remaining } }));
   await page.route('**/api/voice/transcribe**', (r) => {
     expect(r.request().postDataBuffer()!.length).toBeGreaterThan(100);
     remaining--;

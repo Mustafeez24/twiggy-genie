@@ -1,11 +1,21 @@
 import React, { useEffect, useState } from 'react';
+import { stages } from '../order-stages.js';
 import './tracker.css';
 
-const stages = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'] as const;
-const names = ['Placed', 'Accepted', 'Preparing', 'On the way', 'Delivered'];
+type Stage = (typeof stages)[number][0];
+const names: Record<Stage, string> = {
+  PLACED: 'Placed',
+  ACCEPTED: 'Accepted',
+  PREPARING: 'Preparing',
+  OUT_FOR_DELIVERY: 'Out for delivery',
+  DELIVERED: 'Delivered',
+};
+function offset(seconds: number) {
+  return '+' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
 type Snapshot = {
   order_id: string;
-  status: (typeof stages)[number] | 'CANCELLED';
+  status: Stage | 'CANCELLED';
   timestamps: { status: string; at: string }[];
   can_cancel: boolean;
 };
@@ -83,29 +93,36 @@ export function OrderTracker({ token, orderId, send, disabled }: Props) {
   }, [token, orderId]);
 
   const cancelled = order?.status === 'CANCELLED';
-  const current = stages.findIndex((s) => s === order?.status);
+  const current = stages.findIndex(([stage]) => stage === order?.status);
   return (
     <section className="tracker" aria-label="Order tracking">
       <div className="tracker-heading">
         <div>
           <small>Simulated order · {orderId}</small>
-          <strong role="status">{cancelled ? 'Cancelled' : (names[current] ?? 'Checking order…')}</strong>
+          <strong role="status" aria-atomic="true">
+            {cancelled
+              ? 'Cancelled'
+              : current >= 0
+                ? names[stages[current][0]] + ' · Step ' + (current + 1) + ' of ' + stages.length
+                : 'Checking order…'}
+          </strong>
         </div>
         <span className={connection === 'Live' ? 'live' : ''}>{connection}</span>
       </div>
       {order && !cancelled && (
         <>
-          <ol>
-            {stages.map((stage, i) => {
+          <ol aria-label="Delivery progress">
+            {stages.map(([stage, seconds], i) => {
               const at = order.timestamps.find((t) => t.status === stage)?.at;
               return (
                 <li
                   key={stage}
+                  data-stage={stage}
                   className={i <= current ? 'reached' : ''}
                   aria-current={i === current ? 'step' : undefined}
                 >
-                  {names[i]}
-                  {at && (
+                  {names[stage]}
+                  {at ? (
                     <time dateTime={at}>
                       {new Date(at).toLocaleTimeString('en-IN', {
                         hour: '2-digit',
@@ -114,13 +131,19 @@ export function OrderTracker({ token, orderId, send, disabled }: Props) {
                         hour12: false,
                       })}
                     </time>
+                  ) : (
+                    <small className="due">{offset(seconds)}</small>
                   )}
                 </li>
               );
             })}
           </ol>
           <div className="tracker-actions">
-            <small>3-minute demo · Times shown in your local time</small>
+            <small>
+              {order.status === 'DELIVERED'
+                ? 'Delivered · Times shown in your local time'
+                : '3-minute demo · +m:ss from placement · Local times as each step completes'}
+            </small>
             {order.can_cancel &&
               (confirm ? (
                 <div>

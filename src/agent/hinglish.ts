@@ -30,7 +30,7 @@ export function command(raw: string) {
   return raw;
 }
 export function mixed(raw: string) {
-  return /\b(?:chahiye|chahie|dikhao|batao|andar|nahi|nahin|nhi|wala|wali|teekha|tikha|bhai|rupaye|rupay|haan|karo|kar do|kardo|pahla|pehla|dusra|teesra|bina|moongfali|shakahari)\b|[ऀ-ॿ]/i.test(
+  return /\b(?:jaise|jese|kuchh|khane ko|khaane ko|chahiye|chahie|dikhao|batao|andar|nahi|nahin|nhi|wala|wali|teekha|tikha|bhai|rupaye|rupay|haan|karo|kar do|kardo|pahla|pehla|dusra|teesra|bina|moongfali|shakahari)\b|[ऀ-ॿ]/i.test(
     raw,
   );
 }

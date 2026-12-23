@@ -7,6 +7,7 @@ export default defineConfig({
     env: {
       GOOGLE_API_KEY: '',
       GEMINI_API_KEY: '',
+      GEMINI_VOICE_ENABLED: 'false',
       SARVAM_API_KEY: '',
       TWIGGY_NO_MODEL: '0',
       TWIGGY_ENABLE_GEMINI: 'false',

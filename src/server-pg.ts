@@ -9,6 +9,7 @@ import { pool, query, transaction } from './db.js';
 import * as commerce from './commerce-pg.js';
 import { handleMcp } from './mcp/server.js';
 import { modelAvailable } from './agent/provider-budget.js';
+import { installGeminiVoice } from './gemini-voice.js';
 import { installVoice } from './sarvam/voice.js';
 import { cities } from './preferences.js';
 import { chat, history, resetChat, invalidateReview } from './agent/chat.js';
@@ -69,6 +70,7 @@ function route(fn: (req: any) => Promise<any>) {
   };
 }
 installVoice(app, auth);
+installGeminiVoice(app, auth);
 app.get('/api/health', async (_req, res) => {
   try {
     await query('SELECT 1');

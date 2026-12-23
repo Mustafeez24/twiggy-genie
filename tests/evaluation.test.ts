@@ -103,6 +103,15 @@ describe('Independent evaluation checks', () => {
       total_tokens: null,
     });
   });
+  it('reports zero model spend only with complete, zero-call evidence', () => {
+    expect(summary([score([review, placed])])).toMatchObject({
+      observed_model_calls: 0,
+      estimated_cost_usd: 0,
+      average_estimated_cost_usd: 0,
+    });
+    expect(summary([]).estimated_cost_usd).toBeNull();
+    expect(summary([score([])]).estimated_cost_usd).toBeNull();
+  });
   it('computes token costs only from provided unit prices and observed usage', () => {
     const result = score([
       {

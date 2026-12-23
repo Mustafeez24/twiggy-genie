@@ -79,3 +79,46 @@
   line-height: 1.5;
   color: #635951;
 }
+.speechMethods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.speechMethods button {
+  border: 1px solid #ded6ce;
+  border-radius: 18px;
+  padding: 8px 12px;
+  color: #635951;
+}
+.speechMethods button[aria-pressed='true'] {
+  color: #933314;
+  background: #fff1e9;
+  border-color: #d96236;
+}
+.listenRow button[aria-pressed='true'] {
+  font-weight: 700;
+}
+.voiceOptions {
+  background: #fff6ef;
+  border-radius: 12px;
+  padding: 12px;
+}
+.voiceOptions label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.voiceOptions input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: #c13b0f;
+}
+.voiceOptions p {
+  font-size: 13px;
+  margin: 6px 0 0 27px;
+}

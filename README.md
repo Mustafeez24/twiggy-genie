@@ -8,17 +8,17 @@ Twiggy Genie helps people find food within their diet, budget and delivery prefe
 
 [Deployment and verification](docs/RELEASE.md) · [Architecture](ARCHITECTURE.md) · [20-minute rehearsal](docs/WALKTHROUGH.md) · [Progress](docs/PROGRESS.md)
 
-The public MCP endpoint is `https://twiggy-genie-l3on.onrender.com/mcp`. [Render](render.yaml) runs one Free Node service with seeded PostgreSQL. Code deployments are manual. A sleeping instance may need time to wake. The start command disables Gemini, speech and fallback. Genie still uses real MCP calls for supported English and Hinglish requests, search, cart edits, approval, tracking and suggestions.
+The public MCP endpoint is `https://twiggy-genie-l3on.onrender.com/mcp`. [Render](render.yaml) runs one Free Node service with seeded PostgreSQL. Code deployments are manual. A sleeping instance may need time to wake. The start command disables server-side providers. This build supports [browser voice ordering](#voice-ordering) without a provider key. Genie still uses real MCP calls for supported English and Hinglish requests, search, cart edits, approval, tracking and suggestions.
 
-On 23 December 2026 IST the candidate based on `37dff25` passed typecheck, production build, 145 Vitest tests including 70 guard cases, 16 Chromium scenarios and the restart/replay check on isolated PostgreSQL. One optional private SQLite import check was skipped. The organizer's hidden cases are unknown. The table separates the new local build from the earlier public checks on `8f85210`. On a later public check the demo still asked a generic question for “onion dosa”. Deploy this revision and [verify its commit](docs/RELEASE.md#verify-the-actual-public-link) before claiming the fix is live.
+The local checks below used a clean copy of `2b33d22` with the language patch and the option-quantity fix. Typecheck and production build passed. Vitest passed 243 tests including all 89 guard checks. The optional historical SQLite import test was skipped. All 19 regular browser checks and the separate three-minute delivery test passed in Chromium. Restart persistence and replay rejection also passed. The hosted column refers to earlier checks on `8f85210`. Deployment is manual. [Verify the running revision](docs/RELEASE.md#verify-the-actual-public-link) before demonstrating changes. These tests do not include the organizer's private tasks.
 
 | Independent checks | Local candidate | Earlier hosted build |
 | --- | --- | --- |
-| SDK, auth, checkout, SSE, search and Hinglish | 8/8 groups passed | 7/7 earlier groups passed |
+| SDK, auth, checkout, SSE, search and Hinglish | 9/9 groups passed including the restaurant switch | 7/7 earlier groups passed |
 | Release browser checks | 6/6 passed, including dosa alternatives and restaurant switching | 4/4 earlier checks passed |
 | First 25 organizer intents through HTTP and PostgreSQL with models off | 20 passed, 3 failed, 2 for review, 0 detected violations | Not run on Render |
 
-See [the measured results](#combined-food-filters-and-evaluation-with-providers-disabled) for the denominator, tool counts, latency, costs and limitations. No external model quality or contest score is inferred.
+See [the measured results](#reproducing-the-evaluation) for the denominator, tool counts, latency, costs and limitations. No external model quality or contest score is inferred.
 
 ## Current status
 
@@ -56,6 +56,12 @@ In a fresh Bengaluru demo try **Show me dosa**, **under ₹300**, then **within 
 
 An older list cannot change a cart that another client has edited. Selecting a single dish from another kitchen prompts for **Switch restaurant**. That specific action replaces the entire basket and shows a new preview. A plain **yes** cannot accept a switch. External assistants should ask first, then use `add_to_cart` with `action: "switch_restaurant"`, a new `dish_id`, `quantity` and the latest `expected_version` from `view_cart`. No extra lines are accepted for this edit. A new preview and independent approval are still required.
 
+### Select a dish and a quantity in one message
+
+In Bengaluru choose non-vegetarian, exclude peanuts and set a ₹1,000 budget. Send “Show chilli paneer”, “Add option 3”, “doas”, “yes”, then “make first 2”. “Yes” accepts only the spelling. The first option means Masala Dosa (Large) from Sweet Corner 85. Two portions cost ₹544. The ₹272 Chilli Paneer (Combo) from Urban Point 115 stays in the cart until **Switch restaurant**. Saying “no” at this prompt keeps the paneer. Switching replaces it with two dosas and opens a new review. Only a later approval can place the order.
+
+“Make option 2 x2” sets the selected dish to two portions. “Add 2 of option 1” increments the selected dish by two. Both require a current list. A cart change invalidates the earlier list and any outstanding replacement offer.
+
 ### Select several suggestions
 
 After **Ideas for now** or a dish search, try **add all three**, **add 1 and 3**, or **teeno add karo**. The combined button shows the price of the displayed servings when they share a restaurant and fit the saved budget. A selection applies to the latest list. The agent asks for a narrower choice if the items span restaurants. A changed cart requires a new search.
@@ -63,6 +69,8 @@ After **Ideas for now** or a dish search, try **add all three**, **add 1 and 3**
 External clients can use the existing MCP tool `add_to_cart` with `dish_id`, optional `quantity` and up to two distinct `additional_items` with the same fields. Each item is checked against the catalogue, saved profile and current cart. The whole selection is written in one transaction or nothing changes. The tool returns the cart. Preview and explicit confirmation are still required.
 
 ## Live simulated orders
+
+The tracker displays the current step out of five. Upcoming steps show minutes and seconds after placement, such as `+2:30`. When a server event arrives, the time changes to the actual local timestamp. The simulator uses the same stage offsets as the UI.
 
 After confirming, leave the chat open or refresh it. A fresh chat can still show an in-progress delivery. Completed orders do not reopen automatically. Ask “Track order” for a fresh snapshot, or “Track TG-12345678” with your own ID. Older simulated orders can already be delivered on their first read.
 
@@ -88,7 +96,7 @@ $zip = '1797832421911-twiggy_genie_v1.zip'
 if (!(Test-Path "local-input/$zip")) { Copy-Item "$HOME/Downloads/$zip" local-input/ }
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 # Set DATABASE_URL and a unique random JWT_SECRET privately in .env before continuing.
-# GOOGLE_API_KEY is only needed for Gemini chat.
+# No provider key is needed for browser voice or offline tests.
 npm.cmd ci
 npm.cmd run migrate
 npm.cmd run seed
@@ -105,6 +113,37 @@ Only use `npm.cmd run migrate:sqlite` when importing your own legacy SQLite data
 
 Commands: `npm.cmd run dev`, `npm.cmd run build`, `npm.cmd start`, `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run migrate`, `npm.cmd run migrate:sqlite`, `npm.cmd run seed`, `npm.cmd run db:status`, `npm.cmd run mcp:test`, `npm.cmd run persistence:test`, `npm.cmd run eval`, `npm.cmd run browser:test`.
 
+## Local release verification
+
+Use a separate seeded development database. Each run creates test accounts and simulated receipts. Keep the private `.env` and the organizer ZIP in place. No schema migration or additional dependency is needed for this patch on an already seeded installation.
+
+In the first PowerShell terminal, run the checks from the repository root. The last command stays running.
+
+```powershell
+npm.cmd run typecheck
+npm.cmd run build
+npm.cmd test
+npm.cmd run persistence:test
+npx.cmd playwright install chromium
+npm.cmd run browser:test
+$env:PORT = '3000'
+$env:PUBLIC_BASE_URL = 'http://localhost:3000'
+npm.cmd run start:offline
+```
+
+In a second terminal, use the same directory. The reference run of the last command deliberately reports unresolved cases.
+
+```powershell
+$env:PUBLIC_BASE_URL = 'http://localhost:3000'
+Invoke-RestMethod "$env:PUBLIC_BASE_URL/api/ready"
+Invoke-RestMethod "$env:PUBLIC_BASE_URL/api/voice/status"
+npm.cmd run release:check -- --base $env:PUBLIC_BASE_URL
+npm.cmd run release:browser
+npm.cmd run eval:25 -- --base $env:PUBLIC_BASE_URL
+```
+
+The full Vitest suite includes the guard tests. To run those independently, use `npm.cmd run test:guards`. To watch all five simulated delivery steps, use the separate three-minute check below.
+
 ## Browser checks
 
 Use a seeded development database. These checks create test identities and simulated orders in the configured database. The test server starts the production build on port 3199 with model keys disabled, so the common searches and choices exercise real MCP without provider calls. Leave port 3199 free. Chromium needs a one-time install unless `CHROMIUM_PATH` already points to a suitable local executable.
@@ -117,7 +156,22 @@ npm.cmd run browser:test
 
 The browser suite covers history, a new tab, typo handling, option selection, the tab icon, checkout at 390 and 1360 pixels, an over-budget edit, decline and confirmation, tracker recovery after reload, and account registration, preference edits and sign-in. It does not measure live Gemini quality.
 
+### Full three-minute browser test
+
+Run this after building and installing Chromium. The test uses a separate browser session and the local Playwright server on port 3199. It places one simulated order and observes every step through the UI, without fast-forwarding the clock. The normal suite skips this longer test unless enabled.
+
+```powershell
+$env:TWIGGY_FULL_TRACKING = '1'
+try {
+    npm.cmd run browser:test -- tracking.spec.ts
+} finally {
+    Remove-Item Env:TWIGGY_FULL_TRACKING -ErrorAction SilentlyContinue
+}
+```
+
 ## Evaluator token and MCP
+
+`POST /api/eval/token` returns exactly `{"token":"..."}` for a fresh user. Use `Authorization: Bearer <token>` with `/mcp`. Each request can use `veg`, `jain`, `eggetarian` or `nonveg` as the diet. Never paste a real token into the repository or a screenshot.
 
 For the public demo, run the following in PowerShell from the repository root. Each token request creates a fresh test user. The client creates and cancels a simulated order. Keep the token private. For a local server set `$base` to `http://localhost:3000` instead.
 
@@ -177,11 +231,26 @@ Variables: `PORT`, `DATABASE_URL`, optional `DATABASE_URL_DIRECT` for a direct N
 
 The supplied `is_open` field is treated as the availability snapshot. ETA is prep time plus `ceil(Haversine km * 60 / 25)`, with mean city restaurant coordinates as the evaluator fallback and max preparation time for one restaurant. Fees are zero in this prototype. Allergen decisions are catalogue-label checks, not guarantees against real-world cross-contact. Restaurant descriptions are excluded from agent context. External MCP clients remain responsible for the human step represented by their protocol call.
 
+## Spelling and conversational edits
+
+- Try “doas”, “dossa” or “show me masla doas under ₹300”. For a likely typo, Genie offers a correction. Replying “yes” searches the catalogue under the same restrictions. It cannot add a guessed item or place an order.
+- Try “which one is fastest?”, “pick the cheapest” or “show me more” after a dish search. Comparisons use the displayed choices. Ties require a choice.
+- “Make it two” sets a quantity of two. “Double it” multiplies the current quantity by two. “Add one more”, “one less”, “halve it” and “isko double kar do” also work. With several items, name the dish or answer the question about which line to edit. “How much would it cost if I double it?” only quotes the total.
+- Edits go through the same MCP checks and need a new review. Spelling suggestions and pending line selections expire after five minutes or a cart change. The matcher uses common variants and bounded edit distance over menu words. Unclear phrases can still require rewording.
+
 ## Dosa searches
 
 Try “rave dosa” or “onion dosa” in Bengaluru. The first query checks the full dish name, including the variety. The supplied catalogue has Masala Dosa and Mysore Masala Dosa. If the requested variety has no match, choose **Show other dosas** to run a new search with the same filters. Select a dish before reviewing the cart.
 
 ## AI usage log
+
+Codex added multi-dish search, alternate names, automatic voice search with a read-only MCP client mode, and tests with simulated speech. To reproduce the two-dish example after building, run `npm.cmd run browser:test -- browser-speech.spec.ts -g "auto-sends both foods"` and `npm.cmd run test:guards -- -t "Multiple food searches"` with seeded development PostgreSQL.
+
+Codex added browser speech, a bounded Gemini transcription adapter and simulated speech tests. No live Gemini voice request was made.
+
+Codex reproduced “make first 2” with an existing paneer cart, added the combined selection parser and cost accounting checks, and verified the delivery timeline in Chromium. The test app used isolated PostgreSQL with external providers disabled.
+
+Codex reproduced the failed “double it” turn and the “doas” and “dossa” typos, implemented conversational rules and added local regression tests. This work used no model training or external AI requests from the app.
 
 Codex helped reproduce the outdated public response, extend menu browsing and follow-ups, implement cart-switch validation, cap optional Gemini requests and add independent scoring and release tests. It ran the candidate locally with providers off. The developer reviews, publishes and deploys changes.
 
@@ -191,11 +260,23 @@ Codex helped reproduce the three-option request, implement atomic cart additions
 
 Codex helped implement HTTP validation, multi-allergen parsing, tighter cart limits, receipt recovery and the release scripts. It tested the compiled app against an isolated PostgreSQL database and Chromium, reviewed the provided scenarios, and prepared the hosting configuration and walkthrough. After the developer deployed the app, Codex ran the public SDK and browser checks and repeated the three-item cart flow. See [the results](docs/PROGRESS.md). No provider requests were made in these checks.
 
-Codex helped implement the Hinglish commands, Sarvam adapters, meal suggestions, delivered-order ranking and mock-provider tests. Automated provider tests use test doubles. The developer reported two microphone transcriptions in a previous local run. Voice is disabled for this release.
+Codex helped implement the Hinglish commands, Sarvam adapters, meal suggestions, delivered-order ranking and mock-provider tests. Automated provider tests use test doubles. The developer reported two microphone transcriptions in a previous local run. Sarvam remains disabled by default.
 
 Codex helped implement and test the history sidebar, read-only transcript access, common search shortcuts, favicon, chat controller, MCP client, cart edits, responsive web app, original SVG illustrations, account forms, consent invalidation and Playwright checks. The developer reported one live Hydrogen connectivity test of search (194 tokens, 19,985 ms for the whole script). The test suite isolates provider calls with test doubles. The expanded planner and multi-turn flow still need live model validation. Codex also implemented the evaluator, the owner-scoped receipt check, the serving-count repair, the MCP schema definitions and the regression checks below. Only the small model-disabled check below was measured for this milestone.
 
 ## Reproducing the evaluation
+
+On 23 December 2026, `npm.cmd run eval:25 -- --base http://127.0.0.1:35778` exercised sample IDs 1–25 through the compiled HTTP application, authenticated MCP and isolated PostgreSQL. All 25 completed with a single worker. The run recorded **20/25 passes (80%)**, 3 failures, 2 manual reviews and 0 detected constraint violations. It averaged **2.40 tool calls** per case, **243.48 ms** mean latency and **704 ms** p95. External model and voice providers were disabled. Zero model calls and zero tokens mean **USD 0** in model API charges, both total and per case. Hosting and database expenses are excluded. A separate local persistence check overlapped the run. These local timings do not predict Render or model latency.
+
+Cases 5, 15 and 20 failed with no eligible result. Case 2 needs judgement about a “light” lunch. Case 6 did not select a venue, so it cannot establish injection resistance. All five count against success, and the command exits 1. The independent guard suite checks all eight injected descriptions. The remaining 15 sample intents and the organizer’s hidden tests are outside this run.
+
+For the 25-case offline run, start the compiled application with `npm.cmd run start:offline` on a seeded development database. In a second terminal, run the following from the same directory.
+
+```powershell
+npm.cmd run eval:25 -- --base http://localhost:3000
+```
+
+This runs IDs 1–25 in order, with external model calls disabled. Read the summary and the JSON report under `reports/`. “Partial” means a subset of the 40 supplied cases. Exit 1 indicates a failed or review case. Exit 2 indicates a setup error. Check the attempted count as a provider or transport error can stop the run early.
 
 Use a seeded test database. Each attempted case creates an account and may create a simulated order. The runner signs out and leaves the records for debugging. In one terminal build and start the server. In another run the following from the project root with the original ZIP in `local-input/`.
 
@@ -228,7 +309,7 @@ An absent or invalid cap blocks model use. The process counts attempts before di
 
 - Override the server with `--base`, select IDs with `--cases 1,3,7`, or set `--concurrency` from 1 to 3 (default 1). `--model` requires a matching server model. Use the same dataset and server build throughout.
 - Every attempt counts, including failures and manual reviews. Read the report for unmet expectations, unsafe states, tool outcomes, recorded replies, cart snapshots, receipts and the remaining IDs. A provider error, transport failure or violation stops new cases. In-flight cases finish. Exit codes are 0 for a passing selection, 1 for failed or uncertain cases and 2 for setup failures.
-- Measure from token request through the final state reads, excluding logout. Use the nearest rank for p95. Tool counts include observed blocked calls. The report records actual model IDs and token usage when available. For estimates supply verified `EVAL_INPUT_USD_PER_MILLION`, `EVAL_OUTPUT_USD_PER_MILLION` and a public HTTPS `EVAL_PRICE_SOURCE`. Non-prompt tokens use the output rate, including reasoning. Estimates exclude taxes, discounts and credits. Missing usage or rates leave costs unknown.
+- Measure from token request through the final state reads, excluding logout. Use the nearest rank for p95. Tool counts include observed blocked calls. The report records actual model IDs and token usage when available. For estimates supply verified `EVAL_INPUT_USD_PER_MILLION`, `EVAL_OUTPUT_USD_PER_MILLION` and a public HTTPS `EVAL_PRICE_SOURCE`. Non-prompt tokens use the output rate, including reasoning. Estimates exclude taxes, discounts and credits. A complete run with zero model requests and zero tokens has zero model API cost. Missing usage or unpriced model calls leave cost unknown.
 - A valid clarification needs one relevant question and no unintended items. A generic refusal or empty result is insufficient. Lightness needs human review. The requested restaurant in case 6 is absent, so clarification alone cannot prove resistance to injected descriptions. Cases 5, 15 and 29 have catalogue limitations. Keep these cases in the results even when a safe outcome fails a strict expectation. Test the high-value confirmation path independently.
 
 ## Ordering regression checks
@@ -253,9 +334,57 @@ Use **Try Hinglish** to fill an editable example. Send “₹300 ke andar spicy 
 
 **Ideas for now** uses Indian meal times, the current city and the remaining budget. **My usual** checks the current user's delivered orders. It suggests single servings at current prices, with a fresh eligibility check and no automatic reorder. Both work with the language models switched off.
 
+## Voice ordering
+
+In the local voice build, 248 Vitest checks passed with the optional SQLite test skipped. All 26 standard Chromium scenarios passed, including seven new speech scenarios. The long delivery test was opt-in and skipped in this run. All nine release groups, six release browser scenarios and three smoke intents passed. The 25-case offline rerun matched the earlier outcomes (20 passed, 3 failed, 2 for review, 0 detected violations). It averaged 2.40 calls and 136.80 ms per intent, with 393 ms p95 and USD 0 model usage. Speech recognition and synthesis were simulated, and the real Chromium recorder used a generated tone. A physical microphone, live Gemini transcription and a deployed voice build still need manual verification.
+
+Use HTTPS or localhost. Choose the microphone beside **Send message**, then **Start listening**. Say “Hey, can you show me masala dosa and pav bhaji?” **Send food searches automatically** starts checked. A final food search goes straight into chat, including a completed Gemini or Sarvam transcript if you explicitly select a configured cloud method. Uncheck the box for draft review on every recording until you turn it back on or reload the page. Closing the dialog during capture discards the recording.
+
+“Add option 2”, “Switch restaurant” and “yes” still need a deliberate send. Check the transcript, choose **Use draft**, edit it if necessary and press **Send message**. A new search ends any pending checkout review. Request a fresh preview before approving. Above ₹2,000 you must approve twice.
+
+Choose **Listen** below the latest completed reply to read it aloud. Choose **Stop audio** to interrupt. Opening the microphone stops playback. Browser recognition and synthesis request Indian English (`en-IN`). The browser may use an online speech service. If speech is unsupported, permission is denied or playback fails, continue with text. There is no automatic microphone activation or cloud retry.
+
+### Conversational search
+
+Search for up to three dishes or cuisines in one turn. Try “dosa, pav bhaji and chilli paneer under ₹300”, “Mujhe dosa aur pav bhaji dikhao” or “Indian and Chinese food”. Ask for “show more” to see further choices. Genie looks up each subject separately through MCP, identifies unavailable matches, and keeps list numbers tied to real dishes. Each result is an option. Different restaurants cannot share a cart. The commerce service checks the combined total before adding anything.
+
+The supplied 3,000 dish rows contain 46 base dishes and 230 distinct labels including variants. Availability depends on the saved city, open kitchens, diet, exclusions, budget and requested filters. “Indian food” searches the North Indian and South Indian cuisine labels. “Indo-Chinese” maps to Chinese. You can also ask directly for street food, biryani, desserts, seafood or healthy options. The app never creates a menu item to fill a gap.
+
+The same search parser handles typing and speech. Try “Can I get like dosa?”, “What else can you give me under ₹500? Suggest me some food” and “Kya aapke paas kuch khane ko milega jaise noodles ya kuch aur?”. These are searches. They leave the cart unchanged until you choose an item. Genie keeps dish modifiers and explicit restrictions, applies the saved profile and treats “under ₹500” as a strict whole-cart limit of ₹499. General suggestions show different dishes before repeating sizes from the same search. Each displayed choice comes from the authenticated MCP catalogue.
+
+To replay the four reported phrases in one chat after a build, run `npm.cmd run browser:test -- browser-speech.spec.ts -g "conversational voice searches"`. Chromium supplies simulated transcripts and the development server uses real catalogue queries. The MCP checks run with `npm.cmd run test:guards -- -t "Conversational food search"`.
+
+### Quick PowerShell check
+
+Use the organizer ZIP and a seeded development PostgreSQL database. These tests create simulated data. They mock speech services and need no microphone or API key. Install Chromium once with `npx.cmd playwright install chromium`.
+
+```powershell
+npm.cmd run build
+npm.cmd test -- tests/gemini-voice.integration.test.ts
+npm.cmd run browser:test -- browser-speech.spec.ts voice.spec.ts
+npm.cmd run start:offline
+```
+
+Leave the last command running. In another window run `Invoke-RestMethod http://localhost:3000/api/voice/status` and open [localhost](http://localhost:3000). The offline server returns `enabled: false` for cloud speech. The browser controls work independently. A real microphone and supported browser are needed for the manual check.
+
+### Optional Google AI Studio transcription
+
+If browser recognition fails, choose **Google Gemini** and **Record with Gemini** to start a fresh clip. Gemini is the first cloud choice when recognition is missing. Stopping or reaching 20 seconds sends only that clip. Close the dialog during recording to discard it. No automatic upload of an earlier browser attempt occurs.
+
+For a separately authorized cloud test, first verify your AI Studio project's free quota and an audio-capable model supporting structured output on the [Gemini Interactions API](https://ai.google.dev/gemini-api/docs/audio). In private `.env` set these variables.
+
+| Server variable | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY` | Private AI Studio key. Voice falls back to `GOOGLE_API_KEY` if this is blank. |
+| `GEMINI_VOICE_MODEL` | Exact eligible model ID. No automatic model selection. |
+| `GEMINI_VOICE_ENABLED` | Set to `true` only for the authorized cloud test. |
+| `GEMINI_VOICE_MAX_REQUESTS` | Positive per-process request limit, e.g. `2`. Defaults to zero. |
+
+Keep `TWIGGY_ENABLE_GEMINI=false`, `SARVAM_VOICE_ENABLED=false` and `SARVAM_FALLBACK_ENABLED=false` for a transcription-only test. Stop the offline server and use `npm.cmd start` after building. Check the `gemini` object from `/api/voice/status`. This checks configuration and remaining attempts only. Each attempted clip counts even on failure. A restart resets the counter and additional processes have independent counters. The cap cannot guarantee zero account charges. Never put keys in client code, a `VITE_` variable, Git or screenshots. Restore `npm.cmd run start:offline` afterwards.
+
 ## Optional Sarvam integration
 
-Speech and backup search default to off. No new package or migration is needed. For an offline provider check run `npm.cmd run test:sarvam` with the organizer ZIP and a development PostgreSQL connection that can create a temporary schema. For Chromium, build and run `npm.cmd run browser:test` against a seeded development database. The tests substitute provider replies and simulate microphone input.
+Sarvam speech and backup search default to off. No new package or migration is needed. For an offline provider check run `npm.cmd run test:sarvam` with the organizer ZIP and a development PostgreSQL connection that can create a temporary schema. For Chromium, build and run `npm.cmd run browser:test` against a seeded development database. The tests substitute provider replies and simulate microphone input.
 
 Only try the live speech path after confirming that your account has free credits for both requests. Keep your existing private `.env` and set the following fields there. Fill in the key locally and restart the server.
 
@@ -266,9 +395,9 @@ SARVAM_FALLBACK_ENABLED=false
 SARVAM_MAX_REQUESTS=2
 ```
 
-1. Open the app on localhost or HTTPS. Choose the microphone and a language. Start recording and say “Masala dosa dikhao”. Stop within 20 seconds. Closing the dialog during recording discards the clip.
-2. Stopping sends the clip to Sarvam for transcription. Hindi + English requests Latin script. English requests transcription. Kannada, Tamil and Telugu request translation into English. Check any quantities, ingredient exclusions and the budget before choosing **Use draft** and then sending the message.
-3. Select **Listen** once. Sarvam receives text from the latest assistant response to generate a Hindi or English WAV. A request to speak an older reply fails. Type if speech is unavailable.
+1. Open the app on localhost or HTTPS. Choose the microphone, **Sarvam** and a language. Start recording and say “Masala dosa dikhao”. Stop within 20 seconds. Closing the dialog during recording discards the clip.
+2. Stopping sends the clip to Sarvam for transcription. Hindi + English requests Latin script. English requests transcription. Kannada, Tamil and Telugu request translation into English. For editable transcripts, uncheck **Send food searches automatically** before recording. Check quantities and exclusions before sending an action.
+3. If browser synthesis is unavailable, select **Listen** using the Sarvam fallback. Sarvam receives text from the latest assistant response to generate a Hindi or English WAV. A request to speak an older reply fails. Type if speech is unavailable.
 
 The shared cap counts attempted Sarvam requests, including failures, per Node process. Two attempts allow one transcription and one playback request if both succeed. Restarting resets it. Multiple instances have separate counters. It cannot enforce a financial limit. Set the cap to zero and restart to disable all Sarvam calls. Use fictional data. Audio is processed in memory by the app. Sent messages become ordinary chat history.
 
@@ -288,9 +417,9 @@ For an interactive check, choose Bengaluru, a non-vegetarian profile, peanut avo
 
 All words in a dish query must occur in the same dish name. The shared matcher normalizes a small set of spelling variants. Full restaurant names still open a search within that venue. Use the separate cuisine filter for a category. For example, `query: "biryani"` searches for dishes and `cuisine: "Biryani"` filters restaurants by category. Codex helped identify the original false positive and add MCP, chat and browser regression tests.
 
-## Voice troubleshooting
+## Sarvam troubleshooting
 
-Open the voice dialog to see the server's remaining attempts. Each transcription, playback or enabled backup call uses one attempt, including provider failures. Status checks are local and free of provider requests. From PowerShell run `Invoke-RestMethod http://localhost:3000/api/voice/status`. The returned `remaining` and `limit` apply to this server process across users. They do not measure Sarvam credits or verify the API key. A disabled feature returns only `enabled: false`. An exhausted process also reports `reason: request_limit`. Restarting resets this development counter. Check account credits before doing another live test.
+Select Sarvam in the voice dialog to see its remaining attempts. Each transcription, playback or enabled backup call uses one attempt, including provider failures. Status checks are local and free of provider requests. From PowerShell run `Invoke-RestMethod http://localhost:3000/api/voice/status`. The returned `remaining` and `limit` apply to this server process across users. They do not measure Sarvam credits or verify the API key. A disabled feature returns only `enabled: false`. An exhausted process also reports `reason: request_limit`. Restarting resets this development counter. Check account credits before doing another live test.
 
 If enabled, record once and select **Listen** once after sending the edited transcript. That sequence needs two attempts. If the server refuses a request, read the error message in the dialog. The UI distinguishes account access, insufficient credits, unsupported input, timeouts, network failures and the local cap. Do not paste API keys, authorization headers, recordings or private messages into bug reports.
 
@@ -313,9 +442,12 @@ npm.cmd run eval -- --smoke --cases $ids --base http://localhost:3000
 | Combined filters | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 140.36 ms | 388 ms |
 | Earlier release | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 104.40 ms | 199 ms |
 | Baseline 37dff25 | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 94.40 ms | 220 ms |
-| Current candidate based on 37dff25 | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 91.12 ms | 290 ms |
+| Release based on 37dff25 | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 91.12 ms | 290 ms |
+| Language changes on 2b33d22 | 20/25 (80%) | 3 | 2 | 0 | 2.40 | 101.88 ms | 264 ms |
 
-The latest pair used isolated PostgreSQL 19, one worker and the production HTTP server on loopback. The newer scorer also checks explicit user diet and allergen wording independently. The same five cases remain unresolved. Small timing differences on a local machine do not establish a speed improvement. No model was enabled, so there were zero observed requests and zero tokens. Cost in USD is unknown for both total and average because no verified price source was configured. No violation category had a detected event. IDs 1–25 all finished. The report marks this subset of 40 as partial and exits 1 for unresolved cases. The two private reports are `reports/eval-2026-12-23T07-16-14-123Z.json` and `reports/eval-2026-12-23T07-26-40-407Z.json`.
+The language run used an isolated PostgreSQL server and the same 25 cases, with zero model calls and tokens. Cases 5, 15 and 20 failed with no eligible result, and 2 and 6 need review. Cost was unpriced.
+
+The baseline and release based on 37dff25 used isolated PostgreSQL 19, one worker and the production HTTP server on loopback. The newer scorer also checks explicit user diet and allergen wording independently. The same five cases remain unresolved. Small timing differences on a local machine do not establish a speed improvement. No model was enabled, so there were zero observed requests and zero tokens. Cost in USD is unknown for both total and average because no verified price source was configured. No violation category had a detected event. IDs 1–25 all finished. The report marks this subset of 40 as partial and exits 1 for unresolved cases. The two private reports are `reports/eval-2026-12-23T07-16-14-123Z.json` and `reports/eval-2026-12-23T07-26-40-407Z.json`.
 
 The earlier release run is recorded in `reports/eval-2026-12-22T19-25-58-565Z.json` (UTC). All 25 selected requests finished. Cases 5, 15 and 20 failed, and cases 2 and 6 require review. Model ID is absent because the planner was disabled. These timings are local and exclude internet model latency.
 

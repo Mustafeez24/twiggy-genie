@@ -58,12 +58,13 @@ const samples = [
 
 function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem(key) || localStorage.getItem(key) || '');
-  const [voice, setVoice] = useState(false);
+  const [sarvam, setSarvam] = useState(false);
   const [recording, openVoice] = useState(false);
+  const [autoSearch, setAutoSearch] = useState(true);
   useEffect(() => {
     void fetch('/api/voice/status', { cache: 'no-store' })
       .then((r) => r.json())
-      .then((v) => setVoice(v.enabled === true || v.reason === 'request_limit'))
+      .then((v) => setSarvam((v.sarvam ?? v).enabled === true || (v.sarvam ?? v).reason === 'request_limit'))
       .catch(() => {});
   }, []);
   const [profile, setProfile] = useState<Profile>(defaults);
@@ -211,7 +212,7 @@ function App() {
   }, []);
   // A tab can stay open for hours. On return, leave drafts and open dialogs alone.
   useEffect(() => {
-    if (!token || busy || modal || text || !messages.length) return;
+    if (!token || busy || modal || recording || text || !messages.length) return;
     const idleMs = 30 * 60 * 1000;
     const back = () => {
       if (
@@ -233,7 +234,7 @@ function App() {
       window.removeEventListener('focus', back);
       window.removeEventListener('pageshow', back);
     };
-  }, [token, busy, modal, text, messages]);
+  }, [token, busy, modal, recording, text, messages]);
   useEffect(() => {
     const el = conversation.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -250,7 +251,7 @@ function App() {
     return () => clearTimeout(timer);
   }, [review]);
 
-  async function send(message: string) {
+  async function send(message: string, voiceSearch = false) {
     message = message.trim();
     if (busy || !message) return;
     lastActivity.current = Date.now();
@@ -275,7 +276,7 @@ function App() {
           Accept: 'application/x-ndjson',
           'X-Twiggy-Allow-Backup': '1',
         },
-        body: JSON.stringify({ message, review: approved }),
+        body: JSON.stringify(voiceSearch ? { message, voiceSearch: true } : { message, review: approved }),
         signal: AbortSignal.timeout(65000),
       });
       if (response.status === 401) {
@@ -551,8 +552,8 @@ function App() {
                     </div>
                   );
                 })}
-                {voice && token && !busy && !recording && !modal && messages.at(-1)?.role === 'assistant' && (
-                  <Listen token={token} reply={messages.at(-1)!.text} />
+                {token && !busy && !recording && !modal && messages.at(-1)?.role === 'assistant' && (
+                  <Listen sarvam={sarvam} token={token} reply={messages.at(-1)!.text} />
                 )}
                 {partial && (
                   <div className="answer">
@@ -646,26 +647,24 @@ function App() {
                   placeholder="Ask Genie for a dish or meal…"
                   maxLength={1200}
                 />
-                {voice && (
-                  <button
-                    className="micButton"
-                    type="button"
-                    disabled={busy || !!text.trim()}
-                    aria-label="Voice input"
-                    title={text.trim() ? 'Finish your draft first' : 'Talk to Genie'}
-                    onClick={async () => {
-                      if (!token)
-                        await run(async () => {
-                          const t = await enter();
-                          remember(t);
-                          openVoice(true);
-                        });
-                      else openVoice(true);
-                    }}
-                  >
-                    <Mic size={19} />
-                  </button>
-                )}
+                <button
+                  className="micButton"
+                  type="button"
+                  disabled={busy || !!text.trim()}
+                  aria-label="Voice input"
+                  title={text.trim() ? 'Finish your draft first' : 'Talk to Genie'}
+                  onClick={async () => {
+                    if (!token)
+                      await run(async () => {
+                        const t = await enter();
+                        remember(t);
+                        openVoice(true);
+                      });
+                    else openVoice(true);
+                  }}
+                >
+                  <Mic size={19} />
+                </button>
                 <button aria-label="Send message" className="send" disabled={busy || !text.trim()}>
                   {busy ? <LoaderCircle className="spin" /> : <ArrowUp />}
                 </button>
@@ -695,6 +694,12 @@ function App() {
         <VoiceDialog
           token={token}
           close={() => openVoice(false)}
+          autoSearch={autoSearch}
+          setAutoSearch={setAutoSearch}
+          search={(value) => {
+            openVoice(false);
+            void send(value, true);
+          }}
           draft={(value) => {
             openVoice(false);
             setText(value);

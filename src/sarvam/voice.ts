@@ -1,3 +1,4 @@
+import { geminiVoiceStatus } from '../gemini-voice.js';
 import express, { type Express, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { query } from '../db.js';
@@ -23,7 +24,12 @@ function fail(res: Response, error: unknown) {
 }
 export function installVoice(app: Express, auth: RequestHandler) {
   app.get('/api/voice/status', (_req, res) => {
-    res.set('Cache-Control', 'no-store').json(allowance('voice'));
+    const sarvam = allowance('voice');
+    const gemini = geminiVoiceStatus();
+    // Preserve the original single-provider status when Gemini is off.
+    res
+      .set('Cache-Control', 'no-store')
+      .json('limit' in gemini ? { enabled: gemini.enabled || sarvam.enabled, gemini, sarvam } : sarvam);
   });
   const available: RequestHandler = (_req, res, next) => {
     res.set('Cache-Control', 'no-store');

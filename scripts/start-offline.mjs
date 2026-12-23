@@ -4,6 +4,7 @@ Object.assign(process.env, {
   NODE_ENV: 'production',
   GOOGLE_API_KEY: '',
   GEMINI_API_KEY: '',
+  GEMINI_VOICE_ENABLED: 'false',
   SARVAM_API_KEY: '',
   SARVAM_VOICE_ENABLED: 'false',
   SARVAM_FALLBACK_ENABLED: 'false',

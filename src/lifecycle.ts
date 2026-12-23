@@ -1,14 +1,8 @@
 import { transaction } from './db.js';
 import { CommerceError } from './commerce-error.js';
 
-// The demo clock is independent of the delivery estimate displayed on the menu.
-const stages = [
-  ['PLACED', 0],
-  ['ACCEPTED', 15],
-  ['PREPARING', 120],
-  ['OUT_FOR_DELIVERY', 150],
-  ['DELIVERED', 180],
-] as const;
+import { stages } from './order-stages.js';
+
 type Status = (typeof stages)[number][0] | 'CANCELLED';
 type Change = { status: Status; at: Date };
 type Order = { status: Status; created_at: Date };
@@ -68,7 +62,7 @@ async function reconcile(userId: string, orderId: string, cancel = false) {
         status,
         timestamps: history.rows.map(({ status, at }) => ({ status, at: at.toISOString() })),
         can_cancel: status === 'PLACED' || status === 'ACCEPTED',
-        cancel_until: new Date(order.created_at.getTime() + 120000).toISOString(),
+        cancel_until: new Date(order.created_at.getTime() + stages[2][1] * 1000).toISOString(),
       },
     };
   });
@@ -87,7 +81,7 @@ export async function cancelOrder(userId: string, orderId: string) {
 }
 
 // Timers are only wake-up hints. A restart cannot reset the timeline.
-export function scheduleOrder(userId: string, orderId: string, delay = 15000) {
+export function scheduleOrder(userId: string, orderId: string, delay: number = stages[1][1] * 1000) {
   const timer = setTimeout(async () => {
     try {
       const result = await reconcile(userId, orderId);

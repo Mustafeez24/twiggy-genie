@@ -19,8 +19,22 @@ export function summary(rows: Row[], prices?: Prices) {
   }
   const input = sumUsage('input_tokens'),
     output = sumUsage('output_tokens');
-  const usd =
-    prices && input != null && output != null
+  // A complete run with no provider requests has no model API cost.
+  // Missing responses or usage cannot prove that work was free.
+  const noCalls =
+    n > 0 &&
+    !uncertain &&
+    rows.every((r) => r.turns.length > 0) &&
+    turns.every(
+      (t) =>
+        t.usage.calls === 0 &&
+        t.usage.total_tokens === 0 &&
+        t.usage.input_tokens === 0 &&
+        t.usage.output_tokens === 0,
+    );
+  const usd = noCalls
+    ? 0
+    : prices && input != null && output != null
       ? (input * prices.input + output * prices.output) / 1e6
       : null;
   return {
@@ -41,10 +55,12 @@ export function summary(rows: Row[], prices?: Prices) {
     estimated_cost_usd: usd,
     average_estimated_cost_usd: usd != null && n ? usd / n : null,
     pricing: prices ?? null,
-    cost_note: !prices
-      ? 'Unknown. No verified prices supplied.'
-      : usd == null
-        ? 'Unknown. Incomplete token or response data.'
-        : 'Estimate per million tokens. Includes reasoning in non-prompt tokens. Excludes discounts, taxes and free-tier credits.',
+    cost_note: noCalls
+      ? 'No model calls or tokens. Excludes hosting and database costs.'
+      : !prices
+        ? 'Unknown. No verified prices supplied.'
+        : usd == null
+          ? 'Unknown. Incomplete token or response data.'
+          : 'Estimate per million tokens. Includes reasoning in non-prompt tokens. Excludes discounts, taxes and free-tier credits.',
   };
 }

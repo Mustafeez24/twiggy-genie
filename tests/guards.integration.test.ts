@@ -159,6 +159,23 @@ describe('15 ordering scenarios through authenticated Streamable HTTP', { timeou
       expect(result?.type ?? (result?.anyOf ? 'union' : null), t.name).toBeTruthy();
     }
   });
+  it.each(['veg', 'jain', 'eggetarian', 'nonveg'])(
+    'binds the exact requested %s evaluator profile to an isolated token',
+    async (diet) => {
+      const requested = { diet, allergens: ['peanut'], city: 'Bengaluru', budget: 1000 };
+      const a = await customer(requested);
+      const b = await customer(requested);
+      const p = await a.api('/api/profile');
+      expect(p).toMatchObject(requested);
+      expect((await b.api('/api/profile')).id).not.toEqual(p.id);
+      const first = (await a.ok('search_restaurants'))[0];
+      expect(first).toBeDefined();
+      await a.add(first.id);
+      expect((await a.ok('view_cart')).lines).toHaveLength(1);
+      expect((await b.ok('view_cart')).lines).toEqual([]);
+      expect(await b.orders()).toEqual([]);
+    },
+  );
   it('02 • menu to approved receipt', async () => {
     const a = await customer();
     const d = (await a.ok('get_menu', { restaurant_id: 'R001' })).dishes.find((x: any) => x.id === 'D0001');
@@ -1061,4 +1078,428 @@ it('shows a requested menu using both tools and preserves the venue in follow-up
   expect(refined.choices.length).toBeGreaterThan(0);
   expect(refined.choices.every((d: any) => d.restaurant_id === 'R085' && d.price < 300)).toBe(true);
   expect(refined.cart.total).toBe(0);
+}, 60000);
+
+describe('Everyday ordering language', { timeout: 120000 }, () => {
+  it('doubles the selected Bengaluru chilli paneer combo with a new review, never an order', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 1000 });
+    const list = await a.chat('Show chilli paneer');
+    expect(list.choices[2]).toMatchObject({
+      name: 'Chilli Paneer (Combo)',
+      price: 272,
+      restaurant_id: 'R115',
+    });
+    const before = await a.chat('Add option 3');
+    const result = await a.api('/api/chat', { message: 'double it', review: before.review.turn });
+    expect(result.cart.total).toBe(544);
+    expect(result.cart.lines).toMatchObject([{ dish_id: list.choices[2].id, quantity: 2 }]);
+    expect(result.review.turn).not.toBe(before.review.turn);
+    expect(result.events.map((e: any) => e.tool)).toEqual(['view_cart', 'add_to_cart', 'preview_order']);
+    expect((await a.chat('double it')).error).toBe('over_budget');
+    expect((await a.cart()).total).toBe(544);
+    expect((await a.chat('yes')).order_id).toBeUndefined();
+    expect(await a.orders()).toEqual([]);
+  });
+  it.each(['doas', 'dossa'])('clarifies %s before searching, even with an old review', async (word) => {
+    const a = await customer();
+    await a.add('D0001');
+    const old = await a.chat('review order');
+    const ask = await a.chat(word);
+    expect(ask.reply).toMatch(/did you mean.*dosa/i);
+    expect(ask.review).toBeNull();
+    expect(ask.choices ?? []).toEqual([]);
+    const answer = await a.chat('yes');
+    expect(answer.choices.length).toBeGreaterThan(0);
+    expect(answer.choices.every((d: any) => d.name.includes('Dosa'))).toBe(true);
+    expect(answer.cart).toEqual(old.cart);
+    expect(answer.review).toBeNull();
+    expect(await a.orders()).toEqual([]);
+  });
+});
+
+describe('Safe language follow-ups via authenticated MCP', { timeout: 120000 }, () => {
+  it('keeps the total, time, excludes and servings on a corrected request', async () => {
+    const a = await customer({ budget: 1000, allergens: [] });
+    const ask = await a.chat(
+      'could you please show me two masla doas under ₹600 within 20 minutes, no peanuts',
+    );
+    expect(ask.alternative).toBe('Show Masala Dosa');
+    const answer = await a.chat(ask.alternative);
+    expect(answer.choices.length).toBeGreaterThan(0);
+    for (const d of answer.choices) {
+      expect(d.name).toContain('Masala Dosa');
+      expect(d.servings).toBe(2);
+      expect(d.price * 2).toBeLessThan(600);
+      expect(d.eta_minutes).toBeLessThanOrEqual(20);
+      expect(d.allergens).not.toContain('peanut');
+    }
+    const reviewed = await a.chat("I'll take the first one");
+    expect(reviewed.cart.total).toBe(544);
+    expect(reviewed.cart.constraints).toMatchObject({ max_total: 599, allergens: ['peanut'] });
+    expect((await a.chat('one more')).error).toBe('over_budget');
+    expect((await a.cart()).total).toBe(544);
+    expect(await a.orders()).toEqual([]);
+  });
+
+  it('accepts a spelling via Hinglish and never assumes permission from it', async () => {
+    const a = await customer();
+    expect((await a.chat('mujhe chilli panner dikhao')).reply).toContain('Chilli Paneer');
+    const list = await a.chat('haan');
+    expect(list.choices[0].name).toContain('Chilli Paneer');
+    expect(list.cart.lines).toEqual([]);
+    await a.chat('add dossa');
+    expect((await a.chat('no')).review).toBeNull();
+    expect((await a.chat('yes')).order_id).toBeUndefined();
+    expect((await a.cart()).lines).toEqual([]);
+    expect(await a.orders()).toEqual([]);
+  });
+
+  it('rejects outdated suggestions, unrelated approvals and unsupported allergens', async () => {
+    const a = await customer();
+    await a.chat('dossa');
+    await a.add('D0001');
+    const changed = await a.chat('yes');
+    expect(changed.choices ?? []).toHaveLength(0);
+    expect(changed.cart.total).toBe(343);
+    await a.chat('review order');
+    const unknown = await a.chat('dossa without peenuts');
+    expect(unknown.reply).toMatch(/allerg/i);
+    expect(unknown.alternative).toBeUndefined();
+    await a.chat('yes');
+    expect(await a.orders()).toHaveLength(0);
+  });
+
+  it('calculates from current quantity, asks about fractions, and never treats edits as checkout', async () => {
+    const a = await customer({ budget: 3000 });
+    await a.add('D0001', 2);
+    const original = await a.chat('review order');
+    const cost = await a.chat('How much would it cost if I double it?');
+    expect(cost.reply).toContain('₹1372');
+    expect(cost.cart.total).toBe(686);
+    expect(cost.review).toBeNull();
+    const update = await a.chat('yes, but double it');
+    expect(update.cart.total).toBe(1372);
+    expect(update.review.turn).not.toBe(original.review.turn);
+    expect((await a.chat('halve it')).cart.total).toBe(686);
+    expect((await a.chat('ek aur')).cart.total).toBe(1029);
+    expect((await a.chat('half it')).review).toBeNull();
+    expect((await a.chat('one less')).cart.total).toBe(686);
+    expect((await a.chat('isko double kar do')).cart.total).toBe(1372);
+    expect((await a.chat("don't double it")).cart.total).toBe(1372);
+    expect((await a.chat('yes')).order_id).toBeUndefined();
+    expect(await a.orders()).toEqual([]);
+  });
+  it('retains two separate approvals when a relative edit crosses ₹2000', async () => {
+    const a = await customer({ city: 'Hyderabad', budget: 3000, allergens: [] });
+    await a.add('D0076', 3);
+    const original = await a.chat('review order');
+    const first = await a.chat('double it');
+    expect(first.cart.total).toBe(2058);
+    expect(first.review.stage).toBe(1);
+    const stale = await a.api('/api/chat', { message: 'yes', review: original.review.turn });
+    expect(stale.order_id).toBeUndefined();
+    expect((await a.chat('yes')).review.stage).toBe(2);
+    expect(await a.orders()).toHaveLength(0);
+    await a.chat('yes again');
+    expect(await a.orders()).toHaveLength(1);
+  });
+  it('asks which of several lines to double and rejects a stale reply', async () => {
+    const a = await customer({ budget: 3000 });
+    expect((await a.chat('double it')).reply).toMatch(/empty/i);
+    await a.add('D0005');
+    await a.add('D0009');
+    const q = await a.chat('double it');
+    expect(q.reply).toMatch(/which cart item/i);
+    expect(q.review).toBeNull();
+    const choice = await a.chat('the second one');
+    expect(choice.cart.lines.map((l: any) => l.quantity)).toEqual([1, 2]);
+    await a.chat('triple it');
+    await a.add('D0005');
+    const before = await a.cart();
+    expect((await a.chat('1')).reply).toMatch(/changed/i);
+    expect(await a.cart()).toEqual(before);
+    expect(await a.orders()).toHaveLength(0);
+  });
+  it('compares only displayed options and clarifies tied prices', async () => {
+    const a = await customer({ budget: 1000 });
+    await a.chat('chilli paneer');
+    const fastest = await a.chat('which one is fastest?');
+    expect(fastest.reply).toContain('Option 3');
+    expect(fastest.cart.lines).toHaveLength(0);
+    const tie = await a.chat('add the cheapest one');
+    expect(tie.reply).toMatch(/tie/i);
+    expect(tie.cart.lines).toHaveLength(0);
+    const choice = await a.chat('pick the fastest');
+    expect(choice.cart.lines[0].name).toBe('Chilli Paneer (Combo)');
+    expect(choice.review).toBeTruthy();
+    expect(await a.orders()).toHaveLength(0);
+  });
+  it('gets the next three options from a fresh search, keeping filters and list numbers', async () => {
+    const a = await customer();
+    const first = await a.chat('show me dosa under 400');
+    const next = await a.chat('show me more');
+    expect(next.choices.length).toBeGreaterThan(0);
+    const previous = first.choices.map((d: any) => d.id);
+    expect(
+      next.choices.every((d: any) => !previous.includes(d.id) && d.name.includes('Dosa') && d.price < 400),
+    ).toBe(true);
+    const picked = await a.chat('first');
+    expect(picked.cart.lines[0].dish_id).toBe(next.choices[0].id);
+  });
+});
+
+describe('Option and portion follow-ups', { timeout: 120000 }, () => {
+  it('binds make first 2 to the corrected dosa list and separates replacement from checkout', async () => {
+    const a = await customer({ diet: 'nonveg', budget: 1000 });
+    const paneer = (await a.chat('Show chilli paneer')).choices[2];
+    expect(paneer).toMatchObject({ name: 'Chilli Paneer (Combo)', restaurant_id: 'R115' });
+    await a.chat('Add option 3');
+    const before = await a.cart();
+    expect((await a.chat('doas')).alternative).toBe('Show Dosa');
+    const list = await a.chat('yes');
+    expect(list.choices[0]).toMatchObject({ name: 'Masala Dosa (Large)', restaurant_id: 'R085', price: 272 });
+    const prompt = await a.chat('make first 2');
+    expect(prompt.reply).toContain('2 × Masala Dosa (Large) from Sweet Corner 85 for ₹544');
+    expect(prompt.alternative).toBe('Switch restaurant');
+    expect(prompt.review).toBeNull();
+    expect(await a.cart()).toEqual(before);
+    expect(await a.orders()).toEqual([]);
+    const changed = await a.chat('switch restaurant');
+    expect(changed.cart.lines).toMatchObject([{ dish_id: list.choices[0].id, quantity: 2 }]);
+    expect(changed.cart.total).toBe(544);
+    expect(changed.review.stage).toBe(0);
+    expect(await a.orders()).toEqual([]);
+    expect((await a.chat('yes')).order_id).toBeTruthy();
+  });
+
+  it('does not replace after no, a bare yes, or a changed cart', async () => {
+    const a = await customer({ budget: 1000 });
+    await a.add('D0001');
+    const before = await a.cart();
+    for (const response of ['no', 'yes']) {
+      await a.chat('show masala dosa');
+      expect((await a.chat('make the first one two portions')).alternative).toBe('Switch restaurant');
+      await a.chat(response);
+      await a.chat('switch restaurant');
+      expect(await a.cart()).toEqual(before);
+    }
+    await a.chat('show masala dosa');
+    const offered = await a.chat('add 2 of option 1');
+    expect(offered.alternative).toBe('Switch restaurant');
+    await a.add('D0001');
+    const revised = await a.cart();
+    await a.chat('switch restaurant');
+    expect(await a.cart()).toEqual(revised);
+    expect(await a.orders()).toEqual([]);
+  });
+  it('refuses invalid counts, stale options and over-budget switches', async () => {
+    const a = await customer();
+    const prior = await a.add('D0001');
+    for (const command of ['make first 0', 'make option 3 21', 'make first 2', 'make fourth 2']) {
+      await a.chat('show masala dosa');
+      const result = await a.chat(command);
+      expect(result.alternative).toBeUndefined();
+      expect(result.cart.total).toBe(prior.total);
+      expect(result.review).toBeNull();
+      if (command === 'make first 2') expect(result.error).toBe('over_budget');
+    }
+    const b = await customer({ budget: 1000 });
+    await b.chat('show masala dosa');
+    await b.add('D0001');
+    expect((await b.chat('make first 2')).reply).toMatch(/changed/);
+    expect((await b.cart()).total).toBe(343);
+    expect(await b.orders()).toEqual([]);
+  });
+  it('uses list positions, sets an existing dish to exactly two and never selects from an old review', async () => {
+    const a = await customer({ budget: 1000 });
+    const list = await a.chat('show masala dosa');
+    await a.chat('second');
+    await a.chat('show masala dosa');
+    const selected = await a.chat('make option 2 x2');
+    expect(selected.cart.lines).toMatchObject([{ dish_id: list.choices[1].id, quantity: 2 }]);
+    expect(selected.cart.total).toBe(544);
+    expect(selected.review).toBeTruthy();
+    const stale = await a.chat('make first 3');
+    expect(stale.review).toBeNull();
+    expect(stale.cart.total).toBe(544);
+    expect(await a.orders()).toEqual([]);
+  });
+});
+
+describe('Conversational food search through MCP', { timeout: 90000 }, () => {
+  it.each([
+    ['hey can you show me like a pav bhaji', /pav bhaji/i],
+    ['can I get like dosa', /dosa/i],
+    ['what else you can give me under 500 suggest me some food', /\S/],
+    ['kya aapke pass Kuchh khane ko Milega Jaise noodles ya Kuchh aur', /noodles/i],
+  ] as const)('searches for %s without editing the cart', async (message, dish) => {
+    const a = await customer();
+    const response = await a.chat(message);
+    expect(response.choices, response.reply).toHaveLength(3);
+    expect(response.events.map((e: { tool: string }) => e.tool)).toEqual(['view_cart', 'search_restaurants']);
+    const { dishes } = loadDataset();
+    for (const choice of response.choices) {
+      const item = dishes.find((d) => d.id === choice.id)!;
+      expect(item.name).toMatch(dish);
+      expect(item.price).toBeLessThan(500);
+      expect(item.veg_type).toBe('veg');
+      expect(item.allergens).not.toContain('peanut');
+    }
+    expect(response.cart.lines).toHaveLength(0);
+    expect(response.review).toBeNull();
+  });
+
+  it('preserves the requested whole-cart cap after a broad suggestion and a follow-up', async () => {
+    const a = await customer({ budget: 1000 });
+    const options = await a.chat('What else can you give me under ₹150? Suggest me some food.');
+    expect(options.choices, options.reply).toHaveLength(3);
+    const names = options.choices.map((d: { name: string }) => d.name.replace(/ \(.+\)$/, ''));
+    expect(new Set(names).size).toBe(3);
+    const selected = await a.chat('Add first');
+    expect(selected.cart.total).toBeLessThan(150);
+    expect(selected.cart.constraints.max_total).toBe(149);
+    const blocked = await a.chat('double it');
+    expect(blocked.cart.total).toBe(selected.cart.total);
+    expect(await a.orders()).toHaveLength(0);
+  });
+  it('keeps suggestion order on more without repeating IDs', async () => {
+    const a = await customer();
+    const first = await a.chat('Suggest me some food under 500');
+    const next = await a.chat('Show more');
+    expect(first.choices).toHaveLength(3);
+    expect(next.choices).toHaveLength(3);
+    const ids = [...first.choices, ...next.choices].map((d) => d.id);
+    expect(new Set(ids).size).toBe(6);
+  });
+});
+
+describe('Multiple food searches through MCP', { timeout: 90000 }, () => {
+  it('shows both dishes from the reported phrase, keeps selection numbers and prevents mixed checkout', async () => {
+    const a = await customer();
+    const list = await a.chat('hey can you show me masala dosa and Pav Bhaji');
+    expect(list.choices, list.reply).toHaveLength(2);
+    expect(list.choices[0].name).toMatch(/masala dosa/i);
+    expect(list.choices[1].name).toMatch(/pav bhaji/i);
+    expect(list.reply).toMatch(/different restaurants/);
+    expect(list.events.map((e: { tool: string }) => e.tool)).toEqual([
+      'view_cart',
+      'search_restaurants',
+      'search_restaurants',
+    ]);
+    expect(list.cart.lines).toHaveLength(0);
+    expect((await a.chat('add both')).cart.lines).toHaveLength(0);
+    const next = await a.chat('2');
+    expect(next.cart.lines[0].dish_id).toBe(list.choices[1].id);
+    expect(next.review).toBeTruthy();
+    expect(await a.orders()).toHaveLength(0);
+  });
+  it('keeps diet, budget, allergens, time and subjects across more and refinements', async () => {
+    const a = await customer();
+    const first = await a.chat(
+      'Show me Masala Dosa and Pav Bhaji under ₹300 within 30 minutes without peanuts and eggs',
+    );
+    expect(first.choices, first.reply).toHaveLength(2);
+    const more = await a.chat('show more');
+    expect(more.choices?.length, more.reply).toBeGreaterThan(0);
+    for (const item of more.choices) {
+      expect(first.choices.map((x: { id: string }) => x.id)).not.toContain(item.id);
+      expect(item.price).toBeLessThan(300);
+      expect(item.eta_minutes).toBeLessThanOrEqual(30);
+      expect(item.name).toMatch(/dosa|pav bhaji/i);
+      expect(item.veg_type).toBe('veg');
+      expect(item.allergens).not.toContain('peanut');
+    }
+    const cheap = await a.chat('under 150');
+    expect(cheap.reply).toMatch(/no eligible match for masala dosa/i);
+    expect(cheap.choices[0].name).toMatch(/pav bhaji/i);
+    const add = await a.chat('first');
+    expect(add.cart.constraints.max_total).toBe(149);
+    expect(add.cart.constraints.allergens).toContain('egg');
+    expect((await a.chat('double it')).cart.total).toBe(add.cart.total);
+  });
+  it('lists up to three separate subjects including Hinglish and clarifies unknown exclusions', async () => {
+    const a = await customer();
+    const list = await a.chat('Mujhe masala dosa aur Pav Bhaji aur Hakka noodles dikhao');
+    expect(list.choices, list.reply).toHaveLength(3);
+    expect(list.choices[2].name).toMatch(/hakka noodles/i);
+    const unknown = await a.chat('dosa and noodles without sesame');
+    expect(unknown.choices).toBeUndefined();
+    expect((await a.chat('add first')).cart.total).toBe(0);
+  });
+  it('handles a missing dish, a forbidden dish and a real alternative without substitution', async () => {
+    const a = await customer();
+    const list = await a.chat('show me onion dosa, peanut chikki and chilli paneer');
+    expect(list.reply).toMatch(/onion dosa, peanut chikki/);
+    expect(list.choices).toHaveLength(1);
+    expect(list.choices[0].name).toMatch(/chilli paneer/i);
+    expect(list.cart.total).toBe(0);
+    const none = await a.chat('butter chicken and chicken biryani');
+    expect(none.choices).toBeUndefined();
+    expect(none.reply).toMatch(/no eligible match/i);
+  });
+  it('asks about spelling before searching both names and never treats that as checkout', async () => {
+    const a = await customer();
+    const suggestion = await a.chat('Show doas and chily panner under 300');
+    expect(suggestion.reply).toMatch(/did you mean/i);
+    const list = await a.chat('yes');
+    expect(list.choices, list.reply).toHaveLength(2);
+    expect(list.choices[0].name).toMatch(/dosa/i);
+    expect(list.choices[1].name).toMatch(/chilli paneer/i);
+    expect(list.cart.total).toBe(0);
+    expect(await a.orders()).toHaveLength(0);
+  });
+  it('offers both Indian and Chinese cuisines without needing a provider', async () => {
+    const a = await customer();
+    const reply = await a.chat('Hey can you show me Indian and Chinese food');
+    expect(reply.choices, reply.reply).toHaveLength(2);
+    const { restaurants } = loadDataset();
+    const cuisines = reply.choices.map(
+      (d: { restaurant_id: string }) => restaurants.find((r) => r.id === d.restaurant_id)?.cuisine,
+    );
+    expect(cuisines[0]).toMatch(/Indian/);
+    expect(cuisines[1]).toBe('Chinese');
+  });
+});
+
+it('limits automatic transcripts to catalogue lookups, even when checkout is pending', async () => {
+  const a = await customer();
+  const list = await a.api('/api/chat', { message: 'show me dosa and pav bhaji', voiceSearch: true });
+  expect(list.choices).toHaveLength(2);
+  const before = await a.chat('2');
+  expect(before.review).toBeTruthy();
+  for (const message of [
+    'yes',
+    'haan',
+    'yes again',
+    'add dosa',
+    'cancel order',
+    'Switch restaurant',
+    'remove pav bhaji',
+  ]) {
+    const res = await fetch(url + '/api/chat', {
+      method: 'POST',
+      headers: a.headers,
+      body: JSON.stringify({ message, voiceSearch: true }),
+    });
+    expect(res.status).toBe(400);
+  }
+  expect((await a.api('/api/chat/history')).review.turn).toBe(before.review.turn);
+  expect((await a.cart()).total).toBe(before.cart.total);
+  expect(await a.orders()).toHaveLength(0);
+  const changed = await a.api('/api/chat', { message: 'show me dosa and pav bhaji', voiceSearch: true });
+  expect(changed.review).toBeNull();
+  expect((await a.chat('yes')).order_id).toBeUndefined();
+  expect(await a.orders()).toHaveLength(0);
+}, 90000);
+
+it('only permits read tools when speech recognition sounds like an implicit cart edit', async () => {
+  const a = await customer();
+  await a.chat('show dosa');
+  await a.chat('first');
+  const before = await a.cart();
+  const result = await a.api('/api/chat', { message: 'can I get one more', voiceSearch: true });
+  expect(result.error).toBe('voice_search_only');
+  expect(result.events.map((e: { tool: string }) => e.tool)).toEqual(['view_cart']);
+  expect((await a.cart()).total).toBe(before.total);
+  expect(await a.orders()).toHaveLength(0);
 }, 60000);

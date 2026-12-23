@@ -15,3 +15,10 @@
   .tracker li{border-top:0;border-left:4px solid #d9ddce;display:flex;justify-content:space-between;padding:3px 8px;margin:2px 0}
   .tracker time{margin:0}
 }
+.tracker .due{display:block;margin-top:3px;font-size:10px;font-variant-numeric:tabular-nums}
+.tracker li[aria-current="step"]{color:#304014;border-color:#45611a;font-weight:750}
+.tracker li[aria-current="step"]::before{content:"";display:inline-block;background:currentColor;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:middle}
+@media(max-width:540px){
+  .tracker .due,.tracker time{margin:0 0 0 auto}
+  .tracker li{align-items:center}
+}

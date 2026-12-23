@@ -1,3 +1,4 @@
+import { automaticFoodSearch } from '../food-language.js';
 import { favorites } from './suggestions.js';
 import { command } from './hinglish.js';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +17,7 @@ import { Tools } from './tools.js';
 const bodySchema = z.strictObject({
   message: z.string().trim().min(1).max(1200),
   review: z.string().uuid().optional(),
+  voiceSearch: z.literal(true).optional(),
 });
 const recent = `SELECT role,content,id,created_at > now()-interval '65 seconds' AS active
   FROM conversation_history WHERE user_id=$1 AND conversation_id='genie' ORDER BY id DESC LIMIT 20`;
@@ -80,6 +82,11 @@ export async function chat(req: any, res: Response) {
   const providers: ProviderUsage[] = [];
   const body = bodySchema.safeParse(req.body);
   if (!body.success) return res.status(400).json({ message: 'Send a short message.' });
+  const voiceSearch = !!body.data.voiceSearch;
+  // Refuse approvals before begin() can invalidate a pending checkout.
+  if (voiceSearch && wanted) return res.status(409).json({ error: 'provider_disabled' });
+  if (voiceSearch && (body.data.review || !automaticFoodSearch(body.data.message)))
+    return res.status(400).json({ message: 'Please review and send this action manually.' });
   const userId = req.userId;
   const p = await profile(userId);
   const message = body.data.message;
@@ -98,7 +105,7 @@ export async function chat(req: any, res: Response) {
     if (stream && !res.destroyed) res.write(JSON.stringify(o) + '\n');
   };
   const signal = AbortSignal.timeout(55000);
-  const tools = new Tools(emit, signal);
+  const tools = new Tools(emit, signal, voiceSearch);
   let outcome;
   try {
     // Use only the local listener. Never forward credentials to a Host header or request URL.
@@ -107,7 +114,7 @@ export async function chat(req: any, res: Response) {
     outcome = await runTurn({
       ...context,
       favorites: () => favorites(userId),
-      noModel: offline,
+      noModel: offline || voiceSearch,
       backupUser: !wanted && req.get('X-Twiggy-Allow-Backup') === '1' ? userId : undefined,
       observe: (usage) => {
         if (providers.at(-1)?.model === usage.model) providers[providers.length - 1] = usage;
@@ -139,7 +146,9 @@ export async function chat(req: any, res: Response) {
   const result = {
     order_id: memory.order,
     choices: memory.choices,
-    alternative: memory.switchOffer ? 'Switch restaurant' : memory.related?.prompt,
+    alternative: memory.switchOffer
+      ? 'Switch restaurant'
+      : (memory.correction?.prompt ?? memory.related?.prompt),
     reply: memory.text,
     review: publicReview(memory, req.sessionId),
     cart,

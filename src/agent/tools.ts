@@ -17,6 +17,7 @@ export class Tools {
   constructor(
     private emit: Emit,
     readonly signal: AbortSignal,
+    private readonly searchOnly = false,
   ) {}
 
   async open(url: URL, authorization: string) {
@@ -32,8 +33,12 @@ export class Tools {
 
   async call<T>(tool: string, args: Record<string, unknown> = {}): Promise<T> {
     this.signal.throwIfAborted();
-    if (!this.names.has(tool) || this.events.length >= 8)
-      throw new Guidance('Please try a simpler request.');
+    if (this.searchOnly && !['view_cart', 'search_restaurants', 'get_menu'].includes(tool))
+      throw new Guidance(
+        'Please review and send this action manually. Your cart is unchanged.',
+        'voice_search_only',
+      );
+    if (!this.names.has(tool) || this.events.length >= 8) throw new Guidance('Please try a simpler request.');
     const event: Trace = { tool, state: 'started', step: this.events.length + 1 };
     this.events.push(event);
     this.emit({ type: 'tool', ...event });

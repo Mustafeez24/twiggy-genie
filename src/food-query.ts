@@ -27,14 +27,26 @@ function words(text: string) {
 export function menuMatch(query: string) {
   const q = normalizeFood(query);
   const terms = words(q);
+  const qualified =
+    /^(indian|north indian|south indian|indo chinese|indian chinese|chinese|street food|seafood|healthy|desserts) (.+)$/.exec(
+      q,
+    );
+  const remainder = qualified ? words(qualified[2]) : [];
   return (d: { name: string; restaurant_name: string; cuisine: string }) => {
     if (!q) return true;
     if (!terms.length) return false;
     const venue = normalizeFood(d.restaurant_name);
     if (q === venue || (terms.length > 1 && q === venue.replace(/ \d+$/, ''))) return true;
     const cuisine = d.cuisine.toLowerCase();
+    if (q === 'indian') return cuisine === 'north indian' || cuisine === 'south indian';
     if (q !== 'biryani' && (q === cuisine || q + 's' === cuisine)) return true;
     const dish = new Set(words(d.name));
+    if (qualified) {
+      const category = qualified[1].endsWith('chinese') ? 'chinese' : qualified[1];
+      const eligible =
+        category === 'indian' ? ['north indian', 'south indian'].includes(cuisine) : category === cuisine;
+      return eligible && remainder.length > 0 && remainder.every((term) => dish.has(term));
+    }
     return terms.every((term) => dish.has(term));
   };
 }
