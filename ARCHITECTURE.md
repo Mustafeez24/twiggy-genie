@@ -52,7 +52,17 @@ The active thread has ID `genie`. On page entry the client calls `POST /api/chat
 
 `GET /api/chat/history` includes owner-scoped archive titles ordered by latest activity. `GET /api/chat/archives/:id` returns only text and role for an eligible conversation. Each endpoint checks a rolling 24-hour visibility window against database time. Opening an archive does not extend its lifetime, change the current thread or reveal approval state. An archive is separate from the model context. There is no scheduled deletion in this change.
 
+## Consent for an alternative search
+
+In `src/agent/order.ts`, a proposed alternative stores its search filters, serving count, session, cart version and five-minute deadline. A short affirmative reply or the offered prompt can continue the search only in the current context. A changed basket, stale session or attached checkout review invalidates this route. The response shows choices. It grants no authority to add a dish, switch restaurants or order. The next selection still passes through the ordinary MCP path.
+
+When the catalogue cannot verify “light”, offline Genie asks if mild dishes would help. That reply preserves diet, ingredient limits, price and any stated ETA. For a missing cuisine, the user may widen the category while keeping other restrictions. For an unaffordable group order, Genie explains the remaining per-serving ceiling and asks for a new dish or serving count. See [recovery tests](tests/recovery.integration.test.ts).
+
 ## Evaluation and order evidence
+
+The [25 December local run](docs/EVAL_25.md) on `648a2ff` plus the alternative-search changes recorded **20/25 passes**, three failures (5, 15, 20), two reviews (2, 6) and zero detected violations. The average was 2.40 tool calls per task, with 157.08 ms mean latency and 389 ms p95. There were zero model requests, tokens and estimated model charges. The nine new recovery checks are included in the 321 passing Vitest tests. They do not change the 25 original journeys.
+
+### Previous local measurements
 
 On 24 December 2026 IST, `npm run eval:25 -- --base http://127.0.0.1:35780` ran the first 25 supplied intents sequentially on Linux against the compiled offline server, authenticated MCP and an isolated PostgreSQL database seeded with the supplied catalogue. **20/25 passed (80%)**, 3 failed (5, 15, 20) and 2 needed manual review (2, 6). The scorer detected **0 constraint violations**. Mean observed tool calls were **2.40 per case**, mean latency was **166 ms** and p95 was **382 ms**. These are local timings. There were zero model calls and zero tokens, so model charges for this run were **USD 0** total and per case. Hosting and database costs are excluded.
 

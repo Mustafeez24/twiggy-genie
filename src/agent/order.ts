@@ -2,6 +2,7 @@ import { adjustment, lineNumber, smartPick, type Adjustment } from './follow-ups
 import { suggestDish } from './spelling.js';
 import { browsePhrase, refine, type Topic } from './browse.js';
 import { isDosaQuery, normalizeFood } from '../food-query.js';
+import { allergens as allergenNames } from '../preferences.js';
 import { mealWindow } from './suggestions.js';
 import { command, mixed, mixedSearch, localize } from './hinglish.js';
 import { randomUUID } from 'node:crypto';
@@ -91,7 +92,15 @@ export type Memory = {
   offset?: number;
   variety?: boolean;
   switchOffer?: { id: string; count: number; session: string; version: number; expires: number };
-  related?: { prompt: string; filters: Search; servings: number; topics?: Topic[] };
+  related?: {
+    prompt: string;
+    filters: Search;
+    servings: number;
+    topics?: Topic[];
+    session: string;
+    version: number;
+    expires: number;
+  };
   choices?: (Dish & { servings?: number })[];
   limits?: Limits;
   order?: string;
@@ -312,6 +321,16 @@ export async function runTurn(input: Input) {
   function current(offer: { session: string; version: number; expires: number }) {
     return offer.session === user.session && offer.version === cart.version && offer.expires > Date.now();
   }
+  function offerBrowse(prompt: string, filters: Search, servings = 1): NonNullable<Memory['related']> {
+    return {
+      prompt,
+      filters,
+      servings,
+      session: user.session,
+      version: cart.version,
+      expires: Date.now() + 300000,
+    };
+  }
   async function adjust(change: Adjustment, position?: number): Promise<Memory> {
     if (
       (last.shownCartVersion != null && last.shownCartVersion !== cart.version) ||
@@ -342,6 +361,17 @@ export async function runTurn(input: Input) {
     return edit('set', line.dish_id, next);
   }
   async function decide(): Promise<Memory> {
+    // A short reply to an alternative can only browse. Never reuse an old checkout turn.
+    const alternative = last.related;
+    const acceptsAlternative =
+      alternative &&
+      !last.pending &&
+      !last.switchOffer &&
+      !correction &&
+      (s === alternative.prompt.toLowerCase() ||
+        /^(?:yes|yes please|haan|han|हाँ|हां)[.!।]*$/iu.test(original.trim()));
+    if (acceptsAlternative && (input.review || !current(alternative)))
+      throw new Guidance('That suggestion is no longer current. Which dish should I look for?');
     if (acceptsSpelling && (!current(correction) || input.review))
       throw new Guidance('That spelling suggestion is no longer current. Which dish should I look for?');
     if (correction && refusal.test(s))
@@ -369,7 +399,7 @@ export async function runTurn(input: Input) {
       throw new Guidance('कौन सा ingredient avoid करना है? Please clarify before I search.');
     if (yes.test(s) && !yes.test(normalized))
       throw new Guidance('Please review the cart and confirm explicitly.');
-    if (!acceptsSpelling && yes.test(normalized)) {
+    if (!acceptsSpelling && !acceptsAlternative && yes.test(normalized)) {
       const p = last.pending;
       if (p && publicReview(last, user.session) && input.review && input.review !== p.turn)
         return { ...last, text: 'That approval was for an older review. ' + last.text };
@@ -711,11 +741,15 @@ export async function runTurn(input: Input) {
         throw new Guidance('I don’t have that option in the current list. Which dish should I look for?');
       return select(choice);
     }
+    const deadlines = [
+      ...s.matchAll(/\b(?:(under|below|less than|within|in) )?(\d+)\s*min(?:ute)?s?\b/g),
+    ].map((match) => Math.max(0, Number(match[2]) - (/^(under|below|less than)$/.test(match[1]) ? 1 : 0)));
     if (input.noModel && /\blight\b/.test(s) && /\b(?:lunch|dinner|breakfast)\b/.test(s)) {
       const prompt = 'Show mild dishes';
+      if (deadlines.length) limits = tighten(limits, { max_eta: Math.min(...deadlines) });
       return {
         text: 'The menu does not list calories or portion weights. Would you like mild dishes that fit your restrictions?',
-        related: { prompt, servings: 1, filters: { max_spice: 2 } },
+        related: offerBrowse(prompt, { max_spice: 2 }, qty ?? 1),
       };
     }
     if (/^(?:something|anything)(?: (?:good|nice|tasty|delicious))?[.!]?$/.test(s))
@@ -740,11 +774,7 @@ export async function runTurn(input: Input) {
     const venue = (venueOnly?.[1] ?? /\bfrom ([a-z][a-z &’'-]{1,65} \d+)\b/.exec(s)?.[1])
       ?.trim()
       .replace(/\.$/, '');
-    const related = acceptsSpelling
-      ? correction
-      : last.related?.prompt.toLowerCase() === s
-        ? last.related
-        : undefined;
+    const related = acceptsSpelling ? correction : acceptsAlternative ? alternative : undefined;
     const more =
       /^(?:more|show more|show me more|more options|show (?:me )?more (?:options|dishes)|next|next three|what else|anything else|other options|aur dikhao|kuch aur dikhao)[?]?$/.test(
         selection,
@@ -924,9 +954,6 @@ export async function runTurn(input: Input) {
     }
     // Preserve an explicit delivery deadline alongside budget and diet. The
     // commerce service recomputes it from the current venue and preparation time.
-    const deadlines = [
-      ...s.matchAll(/\b(?:(under|below|less than|within|in) )?(\d+)\s*min(?:ute)?s?\b/g),
-    ].map((match) => Math.max(0, Number(match[2]) - (/^(under|below|less than)$/.test(match[1]) ? 1 : 0)));
     if (deadlines.length) f = { ...f, max_eta: Math.min(f.max_eta ?? Infinity, ...deadlines) };
     limits = tighten(limits, f.constraints ?? {}, { veg: f.veg === true, max_eta: f.max_eta });
     if (usedBackup) notice = 'Backup search · please choose an option.\n';
@@ -1029,6 +1056,45 @@ export async function runTurn(input: Input) {
       return {
         text: 'I couldn’t find a match at that restaurant in your city with these filters. Which restaurant should I check instead?',
       };
+    // Keep the requested number of servings visible when the whole group cannot fit.
+    if (!options.length && groupDish?.query && !topics && !swap && !related && count > 1) {
+      const display = groupDish.query.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+      return {
+        text:
+          'I couldn’t find ' +
+          count +
+          ' servings of ' +
+          display +
+          ' in ' +
+          user.city +
+          ' within ₹' +
+          cap +
+          '. The remaining budget allows ₹' +
+          Math.floor(available / count) +
+          ' per serving. Which other dish or serving count should I check?',
+      };
+    }
+    // Widen a category only on a separate request. Keep every other filter.
+    if (!options.length && f.cuisine && !f.query && !topics && !swap && !related && !usedBackup) {
+      const { cuisine, ...other } = f;
+      const avoid = exclusions.map((key) => allergenNames[key]).filter(Boolean);
+      const restrictions = avoid.length
+        ? 'I kept your ingredient restrictions (' + avoid.join(', ') + '). '
+        : '';
+      return {
+        text:
+          'No match for ' +
+          cuisine.replace(/\b[a-z]/g, (c) => c.toUpperCase()) +
+          ' in ' +
+          user.city +
+          ' within ₹' +
+          cap +
+          ' with your current filters. ' +
+          restrictions +
+          'Would you like to see other food with the same limits?',
+        related: offerBrowse('Show other food', other, count),
+      };
+    }
     // A separate browse action can widen only the dish name. Never select a substitute.
     if (!options.length && f.query && !venue && !swap && (!related || acceptsSpelling) && !usedBackup) {
       const name = f.query.trim().toLowerCase();
@@ -1052,14 +1118,10 @@ export async function runTurn(input: Input) {
             user.city +
             ' within ₹' +
             cap +
-            ' with your current filters. Try “' +
+            ' with your current filters. Would you like to try “' +
             prompt +
-            '” to search for alternatives.',
-          related: {
-            prompt,
-            servings: count,
-            filters: { ...f, query: alternative },
-          },
+            '”?',
+          related: offerBrowse(prompt, { ...f, query: alternative }, count),
         };
       }
     }

@@ -10,7 +10,21 @@ Twiggy Genie helps people find food within their diet, budget and delivery prefe
 
 The public MCP endpoint is `https://twiggy-genie-l3on.onrender.com/mcp`. The [Blueprint](render.yaml) runs a single Node service with an existing seeded Postgres database. Its production launcher defaults to local planning. Neither the browser demo nor the MCP contract requires a model key. See [provider settings](#production-provider-settings).
 
-### Evidence as of 24 December 2026 IST
+### Local verification · 25 December 2026 IST
+
+The [case-by-case report](docs/EVAL_25.md) covers the compiled offline build from `648a2ff` with this change, using the original catalogue and isolated PostgreSQL. **20/25 passed**, three failed and two need review. The scorer detected zero constraint violations. The new follow-up tests show what happens if a user agrees to a broader search. Those extra turns are outside the benchmark.
+
+| Local check | Observed result |
+| --- | --- |
+| TypeScript, build, restart and replay | Passed. One simulated order persisted after restart. |
+| Vitest | 321 passed across 12 files, one optional legacy import skipped. Includes 113 guard and live-session checks and 9 alternative-search checks. |
+| Launchers and release API | 9/9 settings and 10/10 release groups |
+| External SDK process | 15/15 public-contract scenarios including actual five-minute expiry, concurrent submissions and eight injected descriptions |
+| Chromium | 32/32 full suite and 15/15 release checks with full tracking, including cancellation and virtual speech fixtures |
+
+These suites overlap. Public deployment, physical audio, live provider quality and organizer-only tests require separate evidence.
+
+### Earlier evidence · 24 December 2026 IST
 
 The developer reported the following Render snapshot for `169116c` with `ok=true`, 120 restaurants, 3,000 dishes, 6 cities and `model_enabled=false`. A Cloudflare human verification page prevented an independent public browser check. The snapshot predates the changes below.
 
@@ -303,6 +317,8 @@ Try “rave dosa” or “onion dosa” in Bengaluru. The first query checks the
 
 ## AI usage log
 
+On 25 December, Codex traced the five unresolved intents, added session-bound alternative searches, preserved spoken filters and soy explanations, and checked group affordability. It ran nine new recovery tests and repeated the unchanged offline evaluation. The test cases supply additional user turns only in the separate regression suite.
+
 For the follow-up release, Codex added a build stamp, a read-only deployment check, separate failed and review IDs, a two-thread Windows test command, cancellation checks and a private browser scenario for two-stage checkout. A virtual Chromium input device and intercepted transcription tested recording without sending audio to a provider. Public verification and device testing remain separate.
 
 On 24 December, Codex compared commit `169116c` with the audit changes, added the independent SDK runner, opt-in production configuration, model-attempt indicators, stronger planner checks and regression tests. Its verification used development PostgreSQL and Chromium. The launcher tests use dummy credentials. No live provider requests, deployment or contest submission were part of this verification.
@@ -330,6 +346,10 @@ Codex helped implement the Hinglish commands, Sarvam adapters, meal suggestions,
 Codex helped implement and test the history sidebar, read-only transcript access, common search shortcuts, favicon, chat controller, MCP client, cart edits, responsive web app, original SVG illustrations, account forms, consent invalidation and Playwright checks. The developer reported one live Hydrogen connectivity test of search (194 tokens, 19,985 ms for the whole script). The test suite isolates provider calls with test doubles. The expanded planner and multi-turn flow still need live model validation. Codex also implemented the evaluator, the owner-scoped receipt check, the serving-count repair, the MCP schema definitions and the regression checks below. Only the small model-disabled check below was measured for this milestone.
 
 ## Reproducing the evaluation
+
+The [25 December local run](docs/EVAL_25.md) on `648a2ff` plus the alternative-search changes recorded **20/25 passes**, three failures (5, 15, 20), two reviews (2, 6) and zero detected violations. The average was 2.40 tool calls per task, with 157.08 ms mean latency and 389 ms p95. There were zero model requests, tokens and estimated model charges. The nine new recovery checks are included in the 321 passing Vitest tests. They do not change the 25 original journeys.
+
+### Previous local measurements
 
 On 24 December 2026 IST, `npm run eval:25 -- --base http://127.0.0.1:35780` ran the first 25 supplied intents sequentially on Linux against the compiled offline server, authenticated MCP and an isolated PostgreSQL database seeded with the supplied catalogue. **20/25 passed (80%)**, 3 failed (5, 15, 20) and 2 needed manual review (2, 6). The scorer detected **0 constraint violations**. Mean observed tool calls were **2.40 per case**, mean latency was **166 ms** and p95 was **382 ms**. These are local timings. There were zero model calls and zero tokens, so model charges for this run were **USD 0** total and per case. Hosting and database costs are excluded.
 
