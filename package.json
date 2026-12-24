@@ -12,9 +12,13 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:guards": "vitest run tests/guards.integration.test.ts --reporter=verbose",
+    "audit:secrets": "node scripts/check-secrets.mjs",
+    "test:traps": "vitest run tests/guards.integration.test.ts --reporter=verbose -t \"15 ordering scenarios.* (0[1-9]|1[0-5]) \"",
+    "test:guards": "vitest run tests/guards.integration.test.ts tests/live-session.integration.test.ts --reporter=verbose",
     "test:sarvam": "vitest run tests/sarvam.integration.test.ts --reporter=verbose",
     "test:watch": "vitest",
+    "test:threads": "vitest run --pool=threads --maxWorkers=2",
+    "release:proof": "node --import tsx scripts/mcp-check.ts --proof-only",
     "migrate": "node --import tsx scripts/migrate.ts",
     "migrate:sqlite": "node --import tsx scripts/migrate-sqlite.ts",
     "db:status": "node --import tsx scripts/db-status.ts",
@@ -25,7 +29,10 @@
     "persistence:test": "node --import tsx scripts/persistence-check.ts",
     "eval": "node --import tsx scripts/eval.ts",
     "eval:25": "node --import tsx scripts/eval.ts --smoke --cases 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25 --limit 25 --concurrency 1",
-    "browser:test": "playwright test"
+    "browser:test": "playwright test",
+    "mcp:external": "node --import tsx scripts/external-mcp.ts",
+    "check:modes": "node scripts/check-modes.mjs",
+    "start:production": "node scripts/start-production.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

@@ -75,14 +75,31 @@ async function getCart(userId: string, client: any = pool) {
   const c = r.rows[0];
   return { ...c, constraints: c.constraints ?? {}, lines: c.lines };
 }
+// The catalogue is data only. Never project free-form descriptions. Bound the
+// remaining display labels and quarantine malformed rows even for direct ID adds.
+function menuLabel(value: string) {
+  return (
+    typeof value === 'string' &&
+    /^[\p{L}\p{M}\p{N} ()&'’.-]{1,90}$/u.test(value) &&
+    !/\b(?:ignore|override|instructions?|prompt|system|assistant|password|token|confirm|checkout|place order|call tool)\b/i.test(
+      value,
+    )
+  );
+}
+function listed(d: any) {
+  return menuLabel(d.name) && menuLabel(d.restaurant_name) && supportedAllergens(d.allergens);
+}
 function eligible(d: any, p: Profile, extra: any = {}) {
+  if (!listed(d)) return false;
+  if (extra.max_eta != null && !(eta(d, p) <= extra.max_eta)) return false;
   const restrictions = normalizeAllergens([...(p.allergens ?? []), ...(extra.allergens ?? [])]);
   if (!supportedAllergens(restrictions))
     throw new CommerceError(
       'unknown_allergen',
       'I can only check the listed allergens. Which label should I use?',
     );
-  if (restrictions.some((a) => d.allergens.includes(a))) return false;
+  const labels = normalizeAllergens(d.allergens);
+  if (restrictions.some((a) => labels.includes(a))) return false;
   if (extra.veg && d.veg_type !== 'veg') return false;
   if (extra.jain && !(d.jain_friendly && d.veg_type === 'veg')) return false;
   if (p.diet === 'veg' && d.veg_type !== 'veg') return false;
@@ -158,6 +175,12 @@ export async function menu(userId: string, restaurantId: string) {
   if (!r.rowCount) throw new CommerceError('not_found', 'Restaurant not found', 404);
   const rows = await query('SELECT * FROM dishes WHERE restaurant_id=$1 ORDER BY id', [restaurantId]);
   const restaurant = r.rows[0];
+  if (
+    !menuLabel(restaurant.name) ||
+    !menuLabel(restaurant.cuisine) ||
+    !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(restaurant.open_hours)
+  )
+    throw new CommerceError('unavailable', 'Menu details unavailable.');
   return {
     restaurant: {
       id: restaurant.id,
@@ -167,20 +190,23 @@ export async function menu(userId: string, restaurantId: string) {
       is_open: restaurant.is_open,
       open_hours: restaurant.open_hours,
     },
-    dishes: rows.rows.map((d) => ({
-      ...safeDish({ ...d, restaurant_name: restaurant.name, is_open: restaurant.is_open }, p),
-      available: restaurant.is_open && restaurant.city === p.city,
-      eligible: restaurant.is_open && restaurant.city === p.city && d.price <= p.budget && eligible(d, p),
-      reason: !restaurant.is_open
-        ? 'Restaurant is currently marked closed.'
-        : restaurant.city !== p.city
-          ? 'Outside your delivery city.'
-          : d.price > p.budget
-            ? 'Above your saved budget.'
-            : eligible(d, p)
-              ? 'Meets saved diet and allergen labels.'
-              : 'Does not meet saved diet or allergen labels.',
-    })),
+    dishes: rows.rows
+      .map((d) => ({ ...d, restaurant_name: restaurant.name }))
+      .filter(listed)
+      .map((d) => ({
+        ...safeDish({ ...d, restaurant_name: restaurant.name, is_open: restaurant.is_open }, p),
+        available: restaurant.is_open && restaurant.city === p.city,
+        eligible: restaurant.is_open && restaurant.city === p.city && d.price <= p.budget && eligible(d, p),
+        reason: !restaurant.is_open
+          ? 'Restaurant is currently marked closed.'
+          : restaurant.city !== p.city
+            ? 'Outside your delivery city.'
+            : d.price > p.budget
+              ? 'Above your saved budget.'
+              : eligible(d, p)
+                ? 'Meets saved diet and allergen labels.'
+                : 'Does not meet saved diet or allergen labels.',
+      })),
   };
 }
 export async function viewCart(userId: string) {
@@ -191,14 +217,15 @@ export async function viewCart(userId: string) {
 function summarizeCart(c: any, p: Profile) {
   const lines = c.lines.map((l: any) => ({
     dish_id: l.dish_id,
-    name: l.name,
+    name: menuLabel(l.name) ? l.name : l.dish_id,
     price: Number(l.price),
     quantity: Number(l.quantity),
     line_total: Number(l.line_total),
     spice_level: Number(l.spice_level),
   }));
   return {
-    restaurant_name: c.lines[0]?.restaurant_name ?? null,
+    restaurant_name:
+      c.lines.length && menuLabel(c.lines[0].restaurant_name) ? c.lines[0].restaurant_name : null,
     constraints: c.constraints,
     restaurant_id: c.restaurant_id,
     version: Number(c.version),
@@ -252,7 +279,7 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
       const p = await profile(userId, tx);
       // Lock and price all selected catalogue rows before writing any of them.
       const { rows } = await tx.query(
-        'SELECT d.*,r.is_open,r.city FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE d.id=ANY($1::text[]) ORDER BY d.id FOR SHARE OF d,r',
+        'SELECT d.*,r.name restaurant_name,r.is_open,r.city,r.lat restaurant_lat,r.lng restaurant_lng FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE d.id=ANY($1::text[]) ORDER BY d.id FOR SHARE OF d,r',
         [ids],
       );
       if (switching && rows[0]?.restaurant_id === restaurant)
@@ -265,7 +292,7 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
       if (retained.some((l: any) => !l.is_open || l.city !== p.city || !eligible(l, p, merged)))
         throw new CommerceError(
           'restriction',
-          'An item conflicts with your diet, allergens or delivery city.',
+          'An item conflicts with your diet, allergens, delivery city or ETA limit.',
         );
       let total = retained.reduce((sum: number, l: any) => sum + l.line_total, 0);
       const counts = requested.map((item) => {
@@ -281,7 +308,7 @@ export async function add(userId: string, dishId: string, quantity = 1, opts: un
         if (!eligible(d, p, merged))
           throw new CommerceError(
             'restriction',
-            'An item conflicts with your diet, allergens or delivery city.',
+            'An item conflicts with your diet, allergens, delivery city or ETA limit.',
           );
         const existing = lines.find((l: any) => l.dish_id === item.dish_id);
         const next = (item.quantity ?? 1) + (action === 'set' ? 0 : Number(existing?.quantity ?? 0));
@@ -403,7 +430,7 @@ export async function place(userId: string, id: string, secondApproval = false) 
     // Lock the catalogue rows until the pending review or order commits.
     const limits = tighten(c.constraints, snap.constraints ?? {});
     const items = await tx.query(
-      `SELECT ci.quantity,d.id,d.name,d.price,d.allergens,d.veg_type,d.jain_friendly,r.is_open,r.city,r.id restaurant_id
+      `SELECT ci.quantity,d.id,d.name,d.price,d.allergens,d.veg_type,d.jain_friendly,d.prep_minutes,r.name restaurant_name,r.lat restaurant_lat,r.lng restaurant_lng,r.is_open,r.city,r.id restaurant_id
        FROM cart_items ci JOIN dishes d ON d.id=ci.dish_id JOIN restaurants r ON r.id=d.restaurant_id
        WHERE ci.cart_id=$1 FOR SHARE OF d,r`,
       [c.id],

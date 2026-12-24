@@ -12,6 +12,7 @@ function conversationalSubject(text: string) {
     )
     .replace(/^what(?: else)? can i (?:get|have|eat|try)\b[ ,]*/, '')
     .replace(/^(?:kya )?(?:aapke|apke|aap ke) (?:paas|pas|pass)\b[ ,]*/, '')
+    .replace(/^(?:kya )?(?:aap )?(?:kuchh? )?(?:dikha|bata) sakt[aei](?: hai[n]?| ho)?(?: kya)?\b[ ,]*/, '')
     .replace(/^(?:kuchh? )?(?:khaane|khane) (?:ko|ke liye) (?:milega|milegi|hai)\b[ ,]*/, '')
     .replace(/(?:[, ]+ya kuchh? (?:aur|or)|[, ]+or something else)$/, '')
     .replace(/^(?:kuchh? )?(?:jaise|jese|jaisa)[, ]+/, '')
@@ -27,8 +28,8 @@ function topic(name: string): Topic | undefined {
   const clean = foodName(
     name
       .trim()
-      .replace(/^(?:also )?(?:like )?(?:some |a |an |all (?:the )?|both )?/, '')
-      .replace(/ (?:dishes|options|items)$/, '')
+      .replace(/^(?:also )?(?:like )?(?:some |something |a |an |all (?:the )?|both )?/, '')
+      .replace(/ (?:dishes|options|items?)$/, '')
       .replace(/\bfoods$/, 'food')
       .trim(),
   );
@@ -160,7 +161,8 @@ export function browsePhrase(raw: string, allowLists = false): Phrase | undefine
     .replace(/(?:^and | and$)/g, '')
     .replace(/^(?:suggest|recommend)(?: me)? (?:some )?/, '')
     .replace(/^an? /, '')
-    .replace(/ (?:options|dishes|please)$/, '');
+    .replace(/ (?:options|dishes|items?|please)$/, '')
+    .replace(/ (?:dikha|bata) sakt[aei](?: ho)?(?: kya)?$/, '');
   if (invalid || (f.min_spice && f.max_spice) || words.length > 260) return;
   // Split only after extracting allergies, diet, budget, heat, rating and ETA.
   // A conjunct in "no milk and eggs" must never be interpreted as an entrée.
@@ -185,6 +187,7 @@ export function browsePhrase(raw: string, allowLists = false): Phrase | undefine
     }
   }
   const recommendation =
+    (subject !== request && /^(?:foods?|dishes|meals?|something)$/.test(words)) ||
     /^(?:(?:can|could|would) you )?(?:please )?(?:suggest|recommend)\b/.test(request) ||
     /\b(?:all (?:the )?|show (?:me )?(?:some )?)(?:foods?|dishes|items|options|meals)\b/.test(request);
   if (/^(?:foods|items|meals)$/.test(words)) words = 'food';

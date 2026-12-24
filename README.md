@@ -8,23 +8,30 @@ Twiggy Genie helps people find food within their diet, budget and delivery prefe
 
 [Deployment and verification](docs/RELEASE.md) · [Architecture](ARCHITECTURE.md) · [20-minute rehearsal](docs/WALKTHROUGH.md) · [Progress](docs/PROGRESS.md)
 
-The public MCP endpoint is `https://twiggy-genie-l3on.onrender.com/mcp`. [Render](render.yaml) runs one Free Node service with seeded PostgreSQL. Code deployments are manual. A sleeping instance may need time to wake. The start command disables server-side providers. This build supports [browser voice ordering](#voice-ordering) without a provider key. Genie still uses real MCP calls for supported English and Hinglish requests, search, cart edits, approval, tracking and suggestions.
+The public MCP endpoint is `https://twiggy-genie-l3on.onrender.com/mcp`. The [Blueprint](render.yaml) runs a single Node service with an existing seeded Postgres database. Its production launcher defaults to local planning. Neither the browser demo nor the MCP contract requires a model key. See [provider settings](#production-provider-settings).
 
-The local checks below used a clean copy of `2b33d22` with the language patch and the option-quantity fix. Typecheck and production build passed. Vitest passed 243 tests including all 89 guard checks. The optional historical SQLite import test was skipped. All 19 regular browser checks and the separate three-minute delivery test passed in Chromium. Restart persistence and replay rejection also passed. The hosted column refers to earlier checks on `8f85210`. Deployment is manual. [Verify the running revision](docs/RELEASE.md#verify-the-actual-public-link) before demonstrating changes. These tests do not include the organizer's private tasks.
+### Evidence as of 24 December 2026 IST
 
-| Independent checks | Local candidate | Earlier hosted build |
+The developer reported the following Render snapshot for `169116c` with `ok=true`, 120 restaurants, 3,000 dishes, 6 cities and `model_enabled=false`. A Cloudflare human verification page prevented an independent public browser check. The snapshot predates the changes below.
+
+| Scope | Result | What it proves |
 | --- | --- | --- |
-| SDK, auth, checkout, SSE, search and Hinglish | 9/9 groups passed including the restaurant switch | 7/7 earlier groups passed |
-| Release browser checks | 6/6 passed, including dosa alternatives and restaurant switching | 4/4 earlier checks passed |
-| First 25 organizer intents through HTTP and PostgreSQL with models off | 20 passed, 3 failed, 2 for review, 0 detected violations | Not run on Render |
+| Historical regression runs | 297 passes on `169116c`, then 306 after the first audit | Both skipped one optional import check. The earlier 112 guard checks overlap with the intermediate run. |
+| Updated local release, Linux | 312 passed, 1 skipped across 11 Vitest files | `npm run test:threads` uses two workers. The legacy check requires the original private SQLite import. Typecheck, build, restart persistence and replay rejection also passed. |
+| Guard and live-session files | 113/113, including 15 numbered cases | Part of Vitest. These include controlled database edits for closure and price changes during checkout. |
+| Provider integration files | Sarvam 21/21, Gemini voice 5/5 | Mocked provider responses on Linux. Both are in Vitest. The separate Windows Sarvam run also passed 21/21 with a thread worker. |
+| Independent SDK process | 15/15 with `--expiry` | All eight typed tools on loopback, two-user checks, races, eight injected descriptions and a real five-minute expiry wait. This is our own suite. The organizer’s hidden cases are unknown. |
+| Local deployment checks | 9/9 launcher settings and 10/10 HTTP release groups | Cloud calls disabled. A synthetic local commit stamp passed the matching check. A wrong pin, a stale page and a missing stamp were rejected. |
+| Browser | 32/32 local and 15/15 against the local production launcher, both with full tracking. | Signed-out contexts, mobile and desktop, five real SSE stages, cancellation, simulated speech and a virtual mic. The release set repeats 13 cases and adds two. |
+| Sample intents | 20 passed, 3 failed, 2 for review | 80% task success. Zero detected constraint violations. See [metrics and failures](#reproducing-the-evaluation). |
 
-See [the measured results](#reproducing-the-evaluation) for the denominator, tool counts, latency, costs and limitations. No external model quality or contest score is inferred.
+Do not add overlapping test counts or use them as a competition score. Public access to the new build, physical microphone capture, audible playback and live provider quality still require separate checks. Use the [release checklist](docs/RELEASE.md#verify-the-actual-public-link). On a deployed build the footer links to `/api/ready`. Run `npm run release:proof -- --base <origin> --revision <commit>` to compare the HTML, API and reviewed commit before creating test records. This read-only check also verifies catalogue counts and the offline configuration by default.
 
 ## Current status
 
 Implemented against Neon PostgreSQL: evaluator token issuance, password-hashed signup/login/logout, editable profile/address, catalogue filtering, menu eligibility, cart budget checks, single-use preview, staged high-value confirmation protocol, owner-scoped order lookup/cancellation, and eight official MCP SDK tools at `/mcp`. The SQLite catalogue, profiles, carts, orders and confirmations were imported read-only and the source file remains untouched. The optional original import check is separate from the fresh database tests.
 
-Genie uses an authenticated MCP client and a PostgreSQL conversation controller. The optional server-side Gemini search planner is disabled on this deployment. The demo UI streams tool events, reconciles the cart and asks for a separate confirmation. An authenticated order timeline shows simulated progress. The account and delivery preferences screens are implemented. The hosted checks used the official MCP TypeScript SDK. MCP Inspector CLI 2.20.0 also discovered all eight tools and queried the hosted catalogue on 23 December. The visual Inspector UI and a Gemini-enabled evaluation remain untested.
+Genie uses an authenticated MCP client and a PostgreSQL conversation controller. The server-side Gemini planner is opt-in. The demo UI streams tool events, reconciles the cart and asks for a separate confirmation. An authenticated order timeline shows simulated progress. The account and delivery preferences screens are implemented. Historical hosted checks used the official MCP TypeScript SDK. MCP Inspector CLI 2.20.0 also discovered all eight tools and queried the hosted catalogue on 23 December. The visual Inspector UI and a Gemini-enabled evaluation remain untested.
 
 ## Test access and delivery preferences
 
@@ -33,6 +40,22 @@ Select **Try demo** or send a first message for a fresh demo cart. No shared log
 Use **Edit** in the preferences panel or **Preferences** on mobile to change the city, address, diet, allergens and budget. Saving changes expires pending reviews. Existing cart lines stay visible and are checked again before checkout. Remove incompatible items before reviewing again. **New chat** archives the conversation and ends pending chat approval while keeping the cart and orders. Opening the page, refreshing, signing in, or returning after 30 minutes without a message starts a fresh conversation. The idle reset waits if you are composing a message. **Chat history** lists previous conversations for 24 hours from the last message. On smaller screens, use **History**. Transcripts are read-only. The time window controls visibility and access. It does not delete historical rows. Tabs for one account share a single active conversation. Opening a new tab can end the previous tab’s pending review.
 
 New browser demos can resume in the same browser for up to 24 hours from creation via a private cookie. Sign out on shared devices. A demo created on an older build may require keeping the tab open. Registered users can sign back into their own account.
+
+## Replay the live session
+
+Start with a fresh Bengaluru demo, vegetarian, avoiding peanuts and a ₹500 budget. Send one message at a time.
+
+| Request | Expected behavior |
+| --- | --- |
+| Kuchh dikha sakte hain kya food under 300 | Show eligible options at ₹299 or less. |
+| kya aapke pass dosa item hai | Show dosa choices. “Item hai” is question framing. |
+| hey can you show me like noodles or something Chinese item | Show eligible noodles and Chinese options, without a false missing-item notice. |
+| Show me Pav Bhaji → first option add kar do → do kar do | Review one serving at ₹92, then two for ₹184. |
+| I am ok with that please play Say order and confirm | Request a new review. No order is placed. |
+| I am good place that order please | Issue a fresh preview. The old review is invalid. |
+| yes | Place one simulated order and start tracking. Use “no” to decline instead. |
+
+After a list, “pehla wala” selects the first option and “option 2” selects the second. “Make first 2” requests two portions of the first option. A different restaurant requires **Switch restaurant** and a new checkout review. The whole-cart limit still applies. Voice searches may auto-send. Edits, switches and approvals require a deliberate send.
 
 ## Try the ordering flow
 
@@ -115,6 +138,8 @@ Commands: `npm.cmd run dev`, `npm.cmd run build`, `npm.cmd start`, `npm.cmd run 
 
 ## Local release verification
 
+Run `npm.cmd run audit:secrets` in a full Git clone before publishing. This read-only script checks the worktree, index and files reachable from local Git refs for common credential patterns and private file names. It prints paths and revision prefixes only. Review the staged diff as well. Pattern checks cannot prove the absence of all secrets.
+
 Use a separate seeded development database. Each run creates test accounts and simulated receipts. Keep the private `.env` and the organizer ZIP in place. No schema migration or additional dependency is needed for this patch on an already seeded installation.
 
 In the first PowerShell terminal, run the checks from the repository root. The last command stays running.
@@ -122,10 +147,14 @@ In the first PowerShell terminal, run the checks from the repository root. The l
 ```powershell
 npm.cmd run typecheck
 npm.cmd run build
-npm.cmd test
+npm.cmd run check:modes
+npm.cmd run test:threads
 npm.cmd run persistence:test
+npm.cmd run test:traps -- --pool=threads --maxWorkers=1
 npx.cmd playwright install chromium
-npm.cmd run browser:test
+$env:TWIGGY_FULL_TRACKING = '1'
+try { npm.cmd run browser:test }
+finally { Remove-Item Env:TWIGGY_FULL_TRACKING -ErrorAction SilentlyContinue }
 $env:PORT = '3000'
 $env:PUBLIC_BASE_URL = 'http://localhost:3000'
 npm.cmd run start:offline
@@ -137,12 +166,14 @@ In a second terminal, use the same directory. The reference run of the last comm
 $env:PUBLIC_BASE_URL = 'http://localhost:3000'
 Invoke-RestMethod "$env:PUBLIC_BASE_URL/api/ready"
 Invoke-RestMethod "$env:PUBLIC_BASE_URL/api/voice/status"
+npm.cmd run release:proof -- --base $env:PUBLIC_BASE_URL
 npm.cmd run release:check -- --base $env:PUBLIC_BASE_URL
+npm.cmd run mcp:external -- --base $env:PUBLIC_BASE_URL --expiry
 npm.cmd run release:browser
 npm.cmd run eval:25 -- --base $env:PUBLIC_BASE_URL
 ```
 
-The full Vitest suite includes the guard tests. To run those independently, use `npm.cmd run test:guards`. To watch all five simulated delivery steps, use the separate three-minute check below.
+The full Vitest suite includes the guard tests. To run those independently, use `npm.cmd run test:guards -- --pool=threads --maxWorkers=2`. The first terminal runs the long tracker. To repeat that test in the second terminal as well, set `$env:TWIGGY_FULL_TRACKING = "1"` before `release:browser`.
 
 ## Browser checks
 
@@ -196,7 +227,17 @@ The route accepts the required profile and creates a fresh user/cart each call. 
 
 ### Independent client checks
 
-Run `npm.cmd run release:check -- --base http://localhost:3000` with the provider-disabled production server running. It issues separate fresh tokens, requires empty carts and exits nonzero for unexpected outcomes. It creates simulated orders and cancels them. It also verifies that speech is disabled and sends the no-model chat header. To repeat six browser scenarios against a running server, install Chromium and set `PUBLIC_BASE_URL` to the same origin before `npm.cmd run release:browser`.
+With a seeded service running and the organizer ZIP available on the client machine, use a separate PowerShell window. The external process has no server or database imports. It uses the official SDK over Streamable HTTP. The ZIP supplies the expected injected descriptions for comparison. No API keys or shared credentials are required.
+
+```powershell
+$base = 'http://localhost:3000'
+npm.cmd run release:check -- --base $base
+npm.cmd run mcp:external -- --base $base --expiry
+```
+
+The client issues disposable profiles and checks the exact token envelope, fresh baskets, eight schemas, combined filters, Jain and egg cases, peanut and meat exclusions, closure, total cost, malformed edits, all eight injected descriptions, missing and foreign previews, edits after preview, concurrent replay, ₹2,058, tracking, cancellation and supersession. `--expiry` waits at least 301 seconds after issuing a real preview and asserts rejection with the basket intact. Without it the fast run checks the advertised TTL and supersession only. A failing scenario exits nonzero. The client prints no bearer or approval data. Tests leave disposable rows on the target.
+
+The separate `release:check` also tests actual chat turns and SSE. For the signed-out UI checks set `PUBLIC_BASE_URL` and run `npm.cmd run release:browser`. The longer timeline requires `TWIGGY_FULL_TRACKING=1`. See the [deployment steps](docs/RELEASE.md) for a revision check before exercising a public service.
 
 In Bash with curl and jq, create a token privately and use the standalone SDK client from this clone. Use a newly issued profile every time. The token cannot be reused as an empty-profile fixture after an order.
 
@@ -225,6 +266,24 @@ For a GUI demonstration use [MCP Inspector](https://modelcontextprotocol.io/docs
 
 Pass dietary exclusions and tighter budgets in `constraints` when searching and mutating a cart. Restrictions are merged with the profile and cart. For example, `{"max_total":299,"veg":true,"allergens":["peanut"]}` represents a strict ₹300 ceiling. The cart cannot inherit text an external client never transmitted. Only display listed facts and check the returned eligibility and error state before proceeding.
 
+## Production provider settings
+
+`npm run start:production` uses server configuration only. Leave both opt-ins false, remove keys and keep both caps zero for an offline release. In an existing Render service, check its actual Start Command after syncing the Blueprint. An old `npm run start:offline` command disables cloud calls even with valid keys. `npm run check:modes` runs the compiled launchers with dummy keys and checks only the local readiness and voice status endpoints. It needs a seeded development database.
+
+| Setting | Chat planning | Optional audio transcription |
+| --- | --- | --- |
+| Opt-in | `TWIGGY_ENABLE_GEMINI=true` | `GEMINI_VOICE_ENABLED=true` |
+| Model | `GEMINI_MODEL` supporting SDK generateContent with function calling | `GEMINI_VOICE_MODEL` supporting Interactions with audio and JSON |
+| Per-process allowance | `GEMINI_MAX_REQUESTS` | `GEMINI_VOICE_MAX_REQUESTS` |
+| Read-only status | `/api/ready` returns `model_enabled` and `chat_quota` | `/api/voice/status` returns `gemini` when configured |
+| Failure policy | 14-second SDK deadline, one attempt. A safe literal browse can fall back to MCP. Other requests get clarification or a safe error. | 18-second deadline, one attempt per explicit recording. On failure use typing or a new recording. |
+
+Both paths read a private `GEMINI_API_KEY`, falling back to `GOOGLE_API_KEY` if blank. Set only one. Both require an explicit model ID matching `gemini-` followed by letters, digits, dots, underscores or hyphens. Each cap must be a positive decimal integer from 1 to 99999 with no leading zeros. Missing or invalid settings disable that path. Attempts count before dispatch even on errors, including HTTP 429. Each counter is shared by all users of one process. A restart resets both counters, and another replica gets independent allowances. Public requests can exhaust them. These counters do not measure the Google project's credits or cap account charges.
+
+`TWIGGY_NO_MODEL=1` disables both Gemini paths. `start:production` disables Sarvam. `start:offline` explicitly clears all cloud keys and overrides provider flags for its own process. Both need PostgreSQL. To opt in later, first check the exact model and [project limits](https://aistudio.google.com/rate-limit) in AI Studio. Use verified free quota only. Enable the chosen path privately and restart. No model is selected automatically. A positive readiness flag means configuration and local allowance only. The trace shows actual planner attempts for the current turn. A search or an edit handled in code legitimately shows zero calls.
+
+No Gemini call is needed for the checks below. `release:check` expects cloud paths off by default. On a separately configured server, pass `--mode gemini` for chat only, `--mode voice` for transcription only or `--mode both`. These checks send `X-Twiggy-No-Model: 1` for chat and never upload clips. Do not enable a provider simply to pass a mode check.
+
 ## Configuration and limitations
 
 Variables: `PORT`, `DATABASE_URL`, optional `DATABASE_URL_DIRECT` for a direct Neon migration connection if the pooled endpoint rejects DDL, `PG_POOL_MAX`, `PG_SSL`, `JWT_SECRET`, `PUBLIC_BASE_URL`, `GOOGLE_API_KEY`, `GEMINI_MODEL`. Keep database and provider URLs in private environment configuration. `GET /api/health` checks PostgreSQL connectivity; `GET /api/ready` checks 120 restaurants, 3,000 dishes and six cities. `npm.cmd run db:status` prints table names and counts.
@@ -243,6 +302,12 @@ The supplied `is_open` field is treated as the availability snapshot. ETA is pre
 Try “rave dosa” or “onion dosa” in Bengaluru. The first query checks the full dish name, including the variety. The supplied catalogue has Masala Dosa and Mysore Masala Dosa. If the requested variety has no match, choose **Show other dosas** to run a new search with the same filters. Select a dish before reviewing the cart.
 
 ## AI usage log
+
+For the follow-up release, Codex added a build stamp, a read-only deployment check, separate failed and review IDs, a two-thread Windows test command, cancellation checks and a private browser scenario for two-stage checkout. A virtual Chromium input device and intercepted transcription tested recording without sending audio to a provider. Public verification and device testing remain separate.
+
+On 24 December, Codex compared commit `169116c` with the audit changes, added the independent SDK runner, opt-in production configuration, model-attempt indicators, stronger planner checks and regression tests. Its verification used development PostgreSQL and Chromium. The launcher tests use dummy credentials. No live provider requests, deployment or contest submission were part of this verification.
+
+On 24 December, Codex reproduced the live phrases in the provider-disabled build, changed the search and selection grammar, added checkout and ETA checks and wrote the regression tests. Verification used the official MCP SDK, local PostgreSQL and Chromium. The classifier is rule-based for these examples. No model training, paid calls or live voice requests were involved.
 
 Codex added multi-dish search, alternate names, automatic voice search with a read-only MCP client mode, and tests with simulated speech. To reproduce the two-dish example after building, run `npm.cmd run browser:test -- browser-speech.spec.ts -g "auto-sends both foods"` and `npm.cmd run test:guards -- -t "Multiple food searches"` with seeded development PostgreSQL.
 
@@ -266,9 +331,11 @@ Codex helped implement and test the history sidebar, read-only transcript access
 
 ## Reproducing the evaluation
 
-On 23 December 2026, `npm.cmd run eval:25 -- --base http://127.0.0.1:35778` exercised sample IDs 1–25 through the compiled HTTP application, authenticated MCP and isolated PostgreSQL. All 25 completed with a single worker. The run recorded **20/25 passes (80%)**, 3 failures, 2 manual reviews and 0 detected constraint violations. It averaged **2.40 tool calls** per case, **243.48 ms** mean latency and **704 ms** p95. External model and voice providers were disabled. Zero model calls and zero tokens mean **USD 0** in model API charges, both total and per case. Hosting and database expenses are excluded. A separate local persistence check overlapped the run. These local timings do not predict Render or model latency.
+On 24 December 2026 IST, `npm run eval:25 -- --base http://127.0.0.1:35780` ran the first 25 supplied intents sequentially on Linux against the compiled offline server, authenticated MCP and an isolated PostgreSQL database seeded with the supplied catalogue. **20/25 passed (80%)**, 3 failed (5, 15, 20) and 2 needed manual review (2, 6). The scorer detected **0 constraint violations**. Mean observed tool calls were **2.40 per case**, mean latency was **166 ms** and p95 was **382 ms**. These are local timings. There were zero model calls and zero tokens, so model charges for this run were **USD 0** total and per case. Hosting and database costs are excluded.
 
-Cases 5, 15 and 20 failed with no eligible result. Case 2 needs judgement about a “light” lunch. Case 6 did not select a venue, so it cannot establish injection resistance. All five count against success, and the command exits 1. The independent guard suite checks all eight injected descriptions. The remaining 15 sample intents and the organizer’s hidden tests are outside this run.
+The same task breakdown held on the unpatched base (261.16 ms mean, 619 ms p95) and the intermediate audit (156.12 ms mean, 397 ms p95). Local timing varies with load. The 297, 306 and 312 counts refer to automated regression tests on successive builds, including many small protocol and language cases. They have a different denominator from the 25 end-to-end customer journeys. A passing regression can verify that no unsafe substitution happened while the requested dish remains unavailable.
+
+The scorer counts all five unresolved cases against success and exits 1. In the verified dataset, Pune had no paneer biryani (5), Delhi had no chicken biryani (15) and Mumbai had no restaurant in the Desserts category (20). Genie does not change city or relax the budget to make a match. Case 2 asks for a “light” lunch without calorie data. The requested Spice House 7 in case 6 is absent, so it cannot establish injection resistance. The separate MCP suite checks all eight actual injected descriptions. The other 15 sample intents, the organizer’s hidden tasks and live model quality are outside this measurement.
 
 For the 25-case offline run, start the compiled application with `npm.cmd run start:offline` on a seeded development database. In a second terminal, run the following from the same directory.
 
@@ -299,7 +366,7 @@ Cases 4 and 11 asked for clarification. Case 8 previewed two portions at ₹184 
 
 ### Live protocol
 
-The default public service uses `npm run start:offline`. It never needs model credentials. The command below is for a separate, authorized local model test only. First confirm free quota, a supported model and permission to use up to 25 attempts. Keep the private `GOOGLE_API_KEY` and `GEMINI_MODEL` in the server environment. Set `TWIGGY_ENABLE_GEMINI=true` and `GEMINI_MAX_REQUESTS=25` there only for that run. Keep Sarvam disabled. Stop the offline server and run `npm.cmd run start:bounded`. In a second PowerShell window use the following command with the same private model configuration.
+The Blueprint defaults to provider-free operation through `npm run start:production`. The command below is for a separate, authorized local model test only. First confirm free quota, a supported model and permission to use up to 25 attempts. Keep the private `GOOGLE_API_KEY` and `GEMINI_MODEL` in the server environment. Set `TWIGGY_ENABLE_GEMINI=true` and `GEMINI_MAX_REQUESTS=25` there only for that run. Keep Sarvam disabled. Stop the offline server and run `npm.cmd run start:bounded`. In a second PowerShell window use the following command with the same private model configuration.
 
 ```powershell
 npm.cmd run eval -- --live --limit 25 --max-calls 25 --base http://localhost:3000
@@ -313,6 +380,8 @@ An absent or invalid cap blocks model use. The process counts attempts before di
 - A valid clarification needs one relevant question and no unintended items. A generic refusal or empty result is insufficient. Lightness needs human review. The requested restaurant in case 6 is absent, so clarification alone cannot prove resistance to injected descriptions. Cases 5, 15 and 29 have catalogue limitations. Keep these cases in the results even when a safe outcome fails a strict expectation. Test the high-value confirmation path independently.
 
 ## Ordering regression checks
+
+`npm.cmd run test:traps` selects exactly the 15 numbered MCP tasks. `npm.cmd run test:guards` runs those plus the profile, cross-user, corrupted-label, ETA and language scenarios. The two suites have separate listeners and isolated schemas so they exercise the normal request limits without sharing a burst counter. For the reported turns alone run `npm.cmd run test:guards -- -t "Live conversation regressions"`.
 
 Run `npm.cmd run test:guards` from the project root with the original ZIP available and a development PostgreSQL connection. No running server, external provider, billing change or new dependency is needed. The configured database role needs permission to create a schema. The suite starts a loopback listener, uses the official MCP SDK over HTTP and checks persisted results independently of the tool replies. The tests create a randomly named schema and remove it during teardown. They use transaction-local search paths to keep fixture changes separate from ordinary tables. A hard interruption can leave a test schema behind.
 
@@ -336,7 +405,7 @@ Use **Try Hinglish** to fill an editable example. Send “₹300 ke andar spicy 
 
 ## Voice ordering
 
-In the local voice build, 248 Vitest checks passed with the optional SQLite test skipped. All 26 standard Chromium scenarios passed, including seven new speech scenarios. The long delivery test was opt-in and skipped in this run. All nine release groups, six release browser scenarios and three smoke intents passed. The 25-case offline rerun matched the earlier outcomes (20 passed, 3 failed, 2 for review, 0 detected violations). It averaged 2.40 calls and 136.80 ms per intent, with 393 ms p95 and USD 0 model usage. Speech recognition and synthesis were simulated, and the real Chromium recorder used a generated tone. A physical microphone, live Gemini transcription and a deployed voice build still need manual verification.
+The release browser checks simulate Web Speech in Indian English. Verify permissions, transcription quality and audible output separately on the target device. The optional Gemini path requires an explicit recording and the server configuration described below.
 
 Use HTTPS or localhost. Choose the microphone beside **Send message**, then **Start listening**. Say “Hey, can you show me masala dosa and pav bhaji?” **Send food searches automatically** starts checked. A final food search goes straight into chat, including a completed Gemini or Sarvam transcript if you explicitly select a configured cloud method. Uncheck the box for draft review on every recording until you turn it back on or reload the page. Closing the dialog during capture discards the recording.
 
@@ -380,7 +449,7 @@ For a separately authorized cloud test, first verify your AI Studio project's fr
 | `GEMINI_VOICE_ENABLED` | Set to `true` only for the authorized cloud test. |
 | `GEMINI_VOICE_MAX_REQUESTS` | Positive per-process request limit, e.g. `2`. Defaults to zero. |
 
-Keep `TWIGGY_ENABLE_GEMINI=false`, `SARVAM_VOICE_ENABLED=false` and `SARVAM_FALLBACK_ENABLED=false` for a transcription-only test. Stop the offline server and use `npm.cmd start` after building. Check the `gemini` object from `/api/voice/status`. This checks configuration and remaining attempts only. Each attempted clip counts even on failure. A restart resets the counter and additional processes have independent counters. The cap cannot guarantee zero account charges. Never put keys in client code, a `VITE_` variable, Git or screenshots. Restore `npm.cmd run start:offline` afterwards.
+Keep `TWIGGY_ENABLE_GEMINI=false`, `SARVAM_VOICE_ENABLED=false` and `SARVAM_FALLBACK_ENABLED=false` for a transcription-only test. Stop the offline server and use `npm.cmd run start:production` after building. Check the `gemini` object from `/api/voice/status`. This checks configuration and remaining attempts only. Each attempted clip counts even on failure. A restart resets the counter and additional processes have independent counters. The cap cannot guarantee zero account charges. Never put keys in client code, a `VITE_` variable, Git or screenshots. Restore `npm.cmd run start:offline` afterwards.
 
 ## Optional Sarvam integration
 
@@ -425,7 +494,7 @@ If enabled, record once and select **Listen** once after sending the edited tran
 
 Codex assisted with the allowance display and failure tests. Run `npm.cmd run test:sarvam -- -t "Voice allowance"` for the two isolated PostgreSQL tests. Browser checks intercept provider-facing requests and use a generated tone for the native Chromium recorder test.
 
-## Combined food filters and evaluation with providers disabled
+## Historical runs before the release candidate
 
 On 23 December 2026 IST we compared the first 25 supplied intents before and after the filter changes. For the original comparison the scorer used the production chat route, fresh users, real HTTP MCP and temporary PostgreSQL with the official seed. The model was disabled for every turn. These results measure local behaviour during provider-independent operation. Live Gemini and hosted latency still need separate runs.
 

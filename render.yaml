@@ -8,7 +8,8 @@ services:
     region: singapore
     autoDeployTrigger: "off"
     buildCommand: npm ci --include=dev && npm run build
-    startCommand: npm run start:offline
+    startCommand: npm run start:production
+    # Leave Gemini variables unset for offline mode. Private opt-in via dashboard only.
     healthCheckPath: /api/ready
     envVars:
       - key: NODE_VERSION

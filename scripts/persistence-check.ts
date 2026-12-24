@@ -5,7 +5,10 @@ const port = 3137,
 let server: ChildProcess | undefined;
 async function start() {
   server = spawn(process.execPath, ['--import', 'tsx', 'src/server-pg.ts'], {
-    env: { ...process.env, PORT: String(port), NODE_ENV: 'development' },
+    env: {
+      ...process.env, PORT: String(port), NODE_ENV: 'development', TWIGGY_NO_MODEL: '1',
+      GOOGLE_API_KEY: '', GEMINI_API_KEY: '', SARVAM_API_KEY: '',
+    },
     stdio: 'ignore',
     windowsHide: true,
   });

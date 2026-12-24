@@ -26,6 +26,10 @@ const record = `INSERT INTO conversation_history(user_id,conversation_id,role,co
 
 function redact(s: string) {
   return s
+    .replace(
+      /\b(?:gemini_api_key|google_api_key|sarvam_api_key|jwt_secret|password|api[_ -]?key)\s*[:=]\s*\S+/gi,
+      '[private]',
+    )
     .replace(/(?:https?:\/\/|postgres(?:ql)?:\/\/|Bearer\s+|AIza|npg_)\S+/gi, '[private]')
     .replace(/\b[\w.-]+@[\w.-]+\b|\b\d{9,}\b/g, '[private]');
 }
@@ -90,7 +94,8 @@ export async function chat(req: any, res: Response) {
   const userId = req.userId;
   const p = await profile(userId);
   const message = body.data.message;
-  const context = await begin(userId, message.replaceAll(p.address, '[address]'));
+  const safeMessage = redact(message.replaceAll(p.address, '[address]'));
+  const context = await begin(userId, safeMessage);
   if (!context) return res.status(409).json({ message: 'Another turn is in progress. Please wait.' });
   const stream = req.headers.accept === 'application/x-ndjson';
   if (stream) {
@@ -120,7 +125,7 @@ export async function chat(req: any, res: Response) {
         if (providers.at(-1)?.model === usage.model) providers[providers.length - 1] = usage;
         else providers.push(usage);
       },
-      message: redact(message.replaceAll(p.address, '[address]')),
+      message: safeMessage,
       review: body.data.review,
       user: { city: p.city, diet: p.diet, allergens: p.allergens, budget: p.budget, session: req.sessionId },
       tools,

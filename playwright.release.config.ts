@@ -16,10 +16,17 @@ if (
   throw Error('Choose a local or HTTPS web origin.');
 
 export default defineConfig({
-  testDir: './tests/browser',
+  testDir: './tests',
   outputDir: 'reports/release-browser',
-  testMatch: ['account.spec.ts', 'voice.spec.ts', 'history.spec.ts'],
-  grep: /(?:checkout and consent at|register, edit budget|Hinglish works with all providers off|missing dosa varieties|a restaurant switch is explicit)/,
+  testMatch: [
+    'account.spec.ts',
+    'voice.spec.ts',
+    'history.spec.ts',
+    'browser-speech.spec.ts',
+    'tracking.spec.ts',
+    'checkout-voice.spec.ts',
+  ],
+  grep: /(?:private session|checkout and consent at|register, edit budget|Hinglish works with all providers off|missing dosa varieties|a restaurant switch is explicit|Hinglish voice browsing|clean browser opens|drafts use the ordinary preview|explicit Gemini recording after|delivery progresses through all five)/,
   workers: 1,
   timeout: 180000,
   expect: { timeout: 30000 },

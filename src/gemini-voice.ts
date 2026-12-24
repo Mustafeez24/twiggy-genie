@@ -1,3 +1,4 @@
+import { googleKey } from './agent/provider-budget.js';
 import express, { type Express, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { bursts } from './http-policy.js';
@@ -5,7 +6,7 @@ import { bursts } from './http-policy.js';
 // Separate opt-in and process cap. A chat key by itself must never enable audio uploads.
 let attempts = 0;
 function configuration() {
-  const key = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim();
+  const key = googleKey();
   const model = process.env.GEMINI_VOICE_MODEL?.trim();
   const cap = process.env.GEMINI_VOICE_MAX_REQUESTS;
   if (

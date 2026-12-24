@@ -14,6 +14,7 @@ const search = (args: object) => ({
   usageMetadata: { totalTokenCount: 90 },
 });
 beforeEach(() => {
+  vi.unstubAllEnvs();
   vi.stubEnv('TWIGGY_ENABLE_GEMINI', 'true');
   vi.stubEnv('GOOGLE_API_KEY', 'test-double');
   generate.mockReset().mockResolvedValue(search({ query: 'Mysore Masala Dosa' }));
@@ -377,4 +378,69 @@ it('recovers a conversational browse after a timeout without allowing an edit', 
   expect(answer.cart.lines).toHaveLength(0);
   expect(answer.review).toBeNull();
   expect(answer.usage.calls).toBe(1);
+});
+
+describe('Optional production planner with an intercepted SDK', () => {
+  it('uses GEMINI_API_KEY alone, counts one attempt and never includes credentials in chat', async () => {
+    vi.stubEnv('GOOGLE_API_KEY', '');
+    vi.stubEnv('GEMINI_API_KEY', 'fake-gemini-key');
+    const a = await account();
+    const read = async () => (await a.get('/api/ready')).body;
+    const before = await read();
+    expect(before.model_enabled).toBe(true);
+    const q = await a.chat('Which restaurants have Mysore Masala Dosa?');
+    expect(q.usage.calls).toBe(1);
+    expect(q.choices.length).toBeGreaterThan(0);
+    expect(generate).toHaveBeenCalledTimes(1);
+    const after = await read();
+    expect(after.chat_quota.remaining).toBe(before.chat_quota.remaining - 1);
+    expect(JSON.stringify([before, after, q, generate.mock.calls])).not.toContain('fake-gemini-key');
+    expect((await a.get('/api/voice/status')).body.enabled).toBe(false);
+  });
+  it('uses no attempts on forced offline turns or automatic speech searches', async () => {
+    const a = await account();
+    const before = (await a.get('/api/ready')).body.chat_quota;
+    const msg = { message: 'Do you have rasmalai?' };
+    const offline = (await a.post('/api/chat', msg).set('X-Twiggy-No-Model', '1')).body;
+    const spoken = (await a.post('/api/chat', { ...msg, voiceSearch: true })).body;
+    for (const turn of [offline, spoken]) {
+      expect(turn.choices[0].name).toContain('Rasmalai');
+      expect(turn.usage.calls).toBe(0);
+    }
+    expect((await a.get('/api/ready')).body.chat_quota).toEqual(before);
+    expect(generate).not.toHaveBeenCalled();
+  });
+  it('retains the cart on an ungrounded planner suggestion for a vague order', async () => {
+    const a = await account();
+    const result = await a.chat('Order whatever sounds comforting tonight');
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(result.choices.length).toBeGreaterThan(0);
+    expect(result.cart.lines).toEqual([]);
+    expect(result.review).toBeNull();
+    expect(result.events.map((e: any) => e.tool)).toEqual(['view_cart', 'search_restaurants']);
+  });
+  it('rejects a mismatched model and disables an incomplete opt-in without a request', async () => {
+    const a = await account();
+    const data = { message: 'Which restaurants have Mysore Masala Dosa?' };
+    const mismatch = await a.post('/api/chat', data).set('X-Twiggy-Require-Model', 'gemini-wrong');
+    expect(mismatch.status).toBe(409);
+    expect(mismatch.body.error).toBe('model_mismatch');
+    vi.stubEnv('GEMINI_MODEL', '');
+    expect((await a.get('/api/ready')).body.model_enabled).toBe(false);
+    const disabled = await a.post('/api/chat', data).set('X-Twiggy-Require-Model', 'gemini-other');
+    expect(disabled.body.error).toBe('provider_disabled');
+    expect(generate).not.toHaveBeenCalled();
+  });
+  it('counts a refused Google attempt once and withholds provider error details', async () => {
+    const a = await account();
+    const before = (await a.get('/api/ready')).body.chat_quota.remaining;
+    generate.mockRejectedValueOnce({ status: 429, message: 'sensitive-error-detail' });
+    const reply = await a.chat('Do you have rasmalai?');
+    expect(reply.usage.calls).toBe(1);
+    expect(reply.error).toBe('rate_limited');
+    expect(reply.cart.total).toBe(0);
+    expect(JSON.stringify(reply)).not.toContain('sensitive-error-detail');
+    expect((await a.get('/api/ready')).body.chat_quota.remaining).toBe(before - 1);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
 });

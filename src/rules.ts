@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 export const constraints = z.strictObject({
   allergens: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+  max_eta: z.number().int().nonnegative().optional(),
   max_total: z.number().int().nonnegative().optional(),
   veg: z.boolean().optional(),
   jain: z.boolean().optional(),
@@ -49,9 +50,11 @@ export function supportedAllergens(names: string[]) {
 }
 
 export function tighten(...limits: Limits[]): Limits {
+  const deadlines = limits.flatMap((l) => (l.max_eta == null ? [] : [l.max_eta]));
   const caps = limits.flatMap((l) => (l.max_total == null ? [] : [l.max_total]));
   return {
     allergens: normalizeAllergens(limits.flatMap((l) => l.allergens ?? [])),
+    ...(deadlines.length ? { max_eta: Math.min(...deadlines) } : {}),
     ...(caps.length ? { max_total: Math.min(...caps) } : {}),
     veg: limits.some((l) => l.veg || l.jain),
     jain: limits.some((l) => l.jain),

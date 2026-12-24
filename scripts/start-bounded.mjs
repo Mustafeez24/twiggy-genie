@@ -1,9 +1,9 @@
-// Optional, manual opt-in after checking quota. Never change the default offline deployment.
+// Optional, manual opt-in after checking quota. Transcription stays disabled.
 import 'dotenv/config';
 const env = process.env;
 if (
   env.TWIGGY_ENABLE_GEMINI !== 'true' ||
-  !env.GOOGLE_API_KEY?.trim() ||
+  !(env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) ||
   !/^gemini-[a-z0-9._-]+$/i.test(env.GEMINI_MODEL ?? '') ||
   !/^[1-9]\d{0,4}$/.test(env.GEMINI_MAX_REQUESTS ?? '') ||
   env.TWIGGY_NO_MODEL === '1'
@@ -13,7 +13,6 @@ if (
 }
 Object.assign(env, {
   NODE_ENV: 'production',
-  GEMINI_API_KEY: '',
   GEMINI_VOICE_ENABLED: 'false',
   SARVAM_API_KEY: '',
   SARVAM_VOICE_ENABLED: 'false',

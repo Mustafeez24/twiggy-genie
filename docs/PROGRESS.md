@@ -1,5 +1,21 @@
 # Progress
 
+## 24 December 2026 IST · Build verification
+
+The footer now links to readiness. The client compares the HTML build stamp and server revision with a reviewed commit. The local verification rejected a mismatched target and a stale page. Added release checks for a second approval at ₹2,176, cancellation and a Chromium virtual microphone recording. The evaluation summary lists unresolved IDs. See the [current results](../README.md#release-checks-and-free-hosting) for separate test and task denominators. Recheck the published revision after deployment.
+
+## 24 December 2026 IST · Candidate for 169116c
+
+Local replay of the original revision passed 297 Vitest checks. The intermediate audit added nine and this release added six. The [README evidence table](../README.md#release-checks-and-free-hosting) records the separate 25-intent result, launchers, browser, guard, external MCP and restart checks. A test that removed the model name affected a later mock rate-limit case. Restoring environment stubs before each chat test isolated the cases.
+
+The public browser stopped at a Cloudflare human verification challenge. Leave the new revision marked pending until a clean browser and a separate SDK process reach Render. The patch includes no database migration, hosted credentials, vendor calls during tests or automatic deployment.
+
+## Local release audit · 24 December 2026 IST
+
+The four conversational regressions reproduced using the offline server. The replay now returns filtered dishes, resolves the first Pav Bhaji to ₹92, sets two servings to ₹184, and issues a fresh preview for each spoken checkout request. Only a later explicit approval places the simulated order. The ETA ceiling also survives edits and the final availability check.
+
+An expanded test run reached the per-IP limit on a shared test server. Each integration suite now owns its listener, rate window and temporary PostgreSQL schema. Production request limits are unchanged. See the [verification table](../README.md#release-checks-and-free-hosting) and [measured evaluation](../README.md#reproducing-the-evaluation). The deployment check and the local results are recorded separately.
+
 ## Conversational edits and spelling · 23 December 2026 IST
 
 Reproduced three failures on the previous controller. “Double it” left a ₹272 Chilli Paneer (Combo) at one portion, and both “doas” and “dossa” failed to suggest Dosa. The new controller uses the current cart line, updates through authenticated MCP and requests a new preview. Two portions cost ₹544. Doubling again would exceed the ₹1,000 budget, so the cart stays at two. Accepting a spelling only searches. It never approves an earlier checkout.

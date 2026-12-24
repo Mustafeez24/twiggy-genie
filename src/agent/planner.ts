@@ -1,4 +1,4 @@
-import { geminiBudget } from './provider-budget.js';
+import { geminiBudget, googleKey, modelAvailable } from './provider-budget.js';
 import { isDosaQuery, normalizeFood } from '../food-query.js';
 import { enabled, sarvam, SarvamError } from '../sarvam/client.js';
 import { GoogleGenAI, FunctionCallingConfigMode } from '@google/genai';
@@ -105,7 +105,7 @@ export type ProviderUsage = {
   total_tokens: number | null;
 };
 export function configuredModel() {
-  const value = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
+  const value = process.env.GEMINI_MODEL?.trim() || '';
   if (!/^gemini-[a-z0-9._-]+$/i.test(value))
     throw new Guidance('Model configuration unavailable.', 'provider_model');
   return value;
@@ -334,8 +334,8 @@ export async function planSearch(input: PlannerInput): Promise<Search> {
 }
 
 async function primary(input: PlannerInput): Promise<Search> {
-  const apiKey = process.env.GOOGLE_API_KEY?.trim();
-  if (!apiKey)
+  const apiKey = googleKey();
+  if (!apiKey || !modelAvailable())
     throw new Guidance(
       'Try a dish name or a search button. Your cart is unchanged.',
       'provider_not_configured',

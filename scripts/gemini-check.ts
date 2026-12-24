@@ -20,7 +20,7 @@ let attempts = 0;
 const start = Date.now();
 
 async function check() {
-  const apiKey = process.env.GOOGLE_API_KEY?.trim();
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim();
   const model = process.env.GEMINI_MODEL?.trim();
   const jwt = process.env.JWT_SECRET?.trim();
   const flags = {
@@ -28,7 +28,7 @@ async function check() {
     modelConfigured: !!model && validModel.test(model),
     databaseConfigured: !!process.env.DATABASE_URL && !process.env.DATABASE_URL.includes('USER:PASSWORD@'),
     jwtConfigured: !!jwt && jwt !== 'replace-with-a-long-random-secret',
-    noConflictingKey: !process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === apiKey
+    noConflictingKey: !process.env.GOOGLE_API_KEY || process.env.GOOGLE_API_KEY.trim() === apiKey
   };
   console.log('Configuration', flags);
   if (!apiKey || !model || !Object.values(flags).every(Boolean)) {

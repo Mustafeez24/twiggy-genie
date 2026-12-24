@@ -9,7 +9,7 @@ import { allTools } from '../commerce-pg.js';
 const specs: Record<keyof typeof outputs, { description: string; inputSchema: unknown }> = {
   search_restaurants: {
     description:
-      'Find eligible dishes in the authenticated profile city. Use query for dish words or a complete venue name. Use cuisine for a category. Filters combine on the same dish.',
+      'Find eligible dishes in the authenticated profile city. Use query for dish words or a complete venue name. Use cuisine for a category. Filters combine on the same dish. Pass constraints.max_eta in minutes when adding or previewing to retain a delivery limit through checkout.',
     inputSchema: {
       city: z.string().optional(),
       cuisine: z.string().optional(),

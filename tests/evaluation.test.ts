@@ -94,6 +94,10 @@ describe('Independent evaluation checks', () => {
   it('counts failures in latency and success and leaves unreported costs unknown', () => {
     const success = score([review, placed]);
     const failure = { ...score([]), failure: 'timeout', elapsedMs: 900 };
+    const uncertain = { ...failure, id: 2, failure: undefined, review: 'Check suitability' };
+    expect(summary([success, { ...failure, id: 5 }, uncertain])).toMatchObject({
+      attempted: 3, passed: 1, failed: 1, failed_ids: [5], manual_review: 1, review_ids: [2],
+    });
     expect(summary([success, failure])).toMatchObject({
       task_success_percent: 50,
       mean_latency_ms: 500,

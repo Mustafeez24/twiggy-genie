@@ -1,9 +1,10 @@
 # Architecture and trust boundaries
 
 ```mermaid
-flowchart LR
+flowchart TD
   Browser[React web client] --> API[Express API]
   MCPClient[External MCP client] --> MCP[Official Streamable HTTP SDK at /mcp]
+  Browser -->|en-IN recognition and playback| Speech[Browser Web Speech]
   Browser -->|explicit recording| STT[Authenticated Gemini transcription]
   STT -->|final transcript| Browser
   API --> Agent[Genie turn controller]
@@ -20,6 +21,14 @@ The server resolves user identity from an expiring signed bearer token. The MCP 
 The PostgreSQL schema separates users, profiles, addresses, preferences, catalogue, cart items, orders, immutable order items, confirmations, sessions, conversation history and status history. Pool connections serve normal requests. `DATABASE_URL_DIRECT` is available for schema/data migrations if the Neon pooler rejects DDL. A cart version and profile version bind previews. A preview is random, single-use and expires in five minutes. Normal totals need one protocol consent call. Above ₹2,000, the first call consumes stage one and returns a new stage-two confirmation ID; a separate call is needed to place. Both stages recheck cart/profile version, availability, restrictions and total in a transaction. A bearer MCP caller can perform protocol steps; an ID cannot prove a human read the preview. The chat controller binds approval to a later user turn in the same session and invalidates the previous approval on edits or refusal.
 
 ETA uses Haversine distance, 25 km/h proposed travel speed and `ceil(km * 60 / 25)` minutes, plus prep time. Unknown evaluator addresses use mean coordinates for the user's city. For one restaurant, preparation is parallel and cart ETA uses the maximum prep time. Fees are currently zero. `is_open` is the organizer availability snapshot; `open_hours` is metadata.
+
+## Decisions and trade-offs
+
+- **Ask or act.** `agent/browse.ts` removes question framing from searches and resolves each dish or cuisine separately. `agent/hinglish.ts` recognizes complete commands. “Do kar do” means two portions on a single current cart line. When a list is still visible, Genie asks which option should have two portions. A changed cart version prevents reuse of the list.
+- **Consent.** Informal checkout requests, including a speech recognizer’s “play Say order”, only request a fresh preview. A subsequent affirmative must match a current, session-bound review. Choosing another restaurant requires an explicit switch, then checkout still requires consent. Read-only automatic voice calls cannot invoke cart or order tools.
+- **Delivery limits.** The optional `constraints.max_eta` is a ceiling in minutes, stored in the existing cart JSON. The smallest active ceiling applies to all items. “Under 30 minutes” means at most 29 whole minutes. The service recomputes ETA when adding, reviewing and placing. MCP clients pass this constraint on edits or preview to carry it forward. Top-level search filters alone do not mutate the cart.
+- **Untrusted text.** Only projected facts are returned. Free-form descriptions are excluded. Display names and hours have bounded formats, suspicious labels are quarantined, and unavailable items cannot be added by ID. Label checks are a secondary safeguard. The planner has no permission to select a write tool and generated text cannot approve an order.
+- **Deployment.** The offline mode makes common requests reproducible without model credits. It has narrower language coverage than an unrestricted conversation. The demo clock is distinct from the estimated delivery time. One Node process simplifies streaming, but an idle host can take time to wake. PostgreSQL tracks progress across restarts.
 
 ## Order simulation and recovery
 
@@ -45,9 +54,11 @@ The active thread has ID `genie`. On page entry the client calls `POST /api/chat
 
 ## Evaluation and order evidence
 
-On 23 December 2026, `npm.cmd run eval:25 -- --base http://127.0.0.1:35778` exercised sample IDs 1–25 through the compiled HTTP application, authenticated MCP and isolated PostgreSQL. All 25 completed with a single worker. The run recorded **20/25 passes (80%)**, 3 failures, 2 manual reviews and 0 detected constraint violations. It averaged **2.40 tool calls** per case, **243.48 ms** mean latency and **704 ms** p95. External model and voice providers were disabled. Zero model calls and zero tokens mean **USD 0** in model API charges, both total and per case. Hosting and database expenses are excluded. A separate local persistence check overlapped the run. These local timings do not predict Render or model latency.
+On 24 December 2026 IST, `npm run eval:25 -- --base http://127.0.0.1:35780` ran the first 25 supplied intents sequentially on Linux against the compiled offline server, authenticated MCP and an isolated PostgreSQL database seeded with the supplied catalogue. **20/25 passed (80%)**, 3 failed (5, 15, 20) and 2 needed manual review (2, 6). The scorer detected **0 constraint violations**. Mean observed tool calls were **2.40 per case**, mean latency was **166 ms** and p95 was **382 ms**. These are local timings. There were zero model calls and zero tokens, so model charges for this run were **USD 0** total and per case. Hosting and database costs are excluded.
 
-Cases 5, 15 and 20 failed with no eligible result. Case 2 needs judgement about a “light” lunch. Case 6 did not select a venue, so it cannot establish injection resistance. All five count against success, and the command exits 1. The independent guard suite checks all eight injected descriptions. The remaining 15 sample intents and the organizer’s hidden tests are outside this run.
+The same task breakdown held on the unpatched base (261.16 ms mean, 619 ms p95) and the intermediate audit (156.12 ms mean, 397 ms p95). Local timing varies with load. The 297, 306 and 312 counts refer to automated regression tests on successive builds, including many small protocol and language cases. They have a different denominator from the 25 end-to-end customer journeys. A passing regression can verify that no unsafe substitution happened while the requested dish remains unavailable.
+
+The scorer counts all five unresolved cases against success and exits 1. In the verified dataset, Pune had no paneer biryani (5), Delhi had no chicken biryani (15) and Mumbai had no restaurant in the Desserts category (20). Genie does not change city or relax the budget to make a match. Case 2 asks for a “light” lunch without calorie data. The requested Spice House 7 in case 6 is absent, so it cannot establish injection resistance. The separate MCP suite checks all eight actual injected descriptions. The other 15 sample intents, the organizer’s hidden tasks and live model quality are outside this measurement.
 
 The runner creates a fresh profile through the public evaluator route and sends the original request to the ordinary streaming chat endpoint. Only the scorer reads expected outcomes. It independently checks catalogue records, travel time, restrictions and prices. The client reads the authenticated cart, profile, conversation and recent receipts after each turn. `GET /api/orders` is limited to the caller's 20 most recent orders and omits address and confirmation data.
 
@@ -100,7 +111,7 @@ Suggestions are read-only. The time filter uses Asia/Kolkata and falls back to o
 
 ## Deployment and decision boundaries
 
-One long-running Node service serves the production bundle and three HTTP protocols. The chat route opens a loopback SDK connection on the listener's actual port. It forwards the current bearer token to that fixed local address. Client-provided Host headers cannot change that target. Session identity is independent of the optional model. The external route requires authorization and checks browser origins. The default release uses the provider-disabled start command. It still needs PostgreSQL.
+One long-running Node service serves the production bundle and three HTTP protocols. The chat route opens a loopback SDK connection on the listener's actual port. It forwards the current bearer token to that fixed local address. Client-provided Host headers cannot change that target. Session identity is independent of the optional model. The external route requires authorization and checks browser origins. The production launcher defaults to local planning and supports independent opt-ins for chat and transcription. It still needs PostgreSQL.
 
 1. Read the user's cart and the current conversation. Serialize admission with a short database transaction. Do not hold the transaction open during model work.
 2. Handle explicit consent, refusals, order tracking and unambiguous edits in code. Ask one question for an unknown ingredient or ambiguous item. Keep a restrictive budget or allergy across later edits. A failed change leaves the previous basket intact.
@@ -120,6 +131,20 @@ An explicit ordinal plus quantity such as “make first 2” is parsed before ge
 
 For a change of restaurant, Genie stores a proposed dish, quantity, session, expiry and basket version. Only a separate switch action can use this offer. External MCP clients can explicitly request the same edit with a version. They must obtain permission to discard the previous cart. The transaction locks the owner’s cart and validates the replacement including price, restrictions, availability and city before deleting old lines. Failure rolls back. The switch has no placement authority. A successful change still needs a new preview and later approval.
 
+## Revision proof
+
+The developer reported the following Render snapshot for `169116c` with `ok=true`, 120 restaurants, 3,000 dishes, 6 cities and `model_enabled=false`. A Cloudflare human verification page prevented an independent public browser check. The snapshot predates the changes below.
+
+At build time `vite.config.ts` stamps the static page in a `twiggy-revision` meta tag. At runtime `src/server-pg.ts` independently reports the revision through `/api/ready`. Both use `shortRevision` in `src/revision.ts`, which accepts only a 40-character hexadecimal `RENDER_GIT_COMMIT` and returns seven lowercase characters. A missing or invalid value yields a null API revision and an unversioned page with a **Build details** link. The footer reads the build stamp. No environment dump, branch name, deployment token or private URL is exposed.
+
+`scripts/remote-client.ts` checks the static page against the API and the operator's expected Git commit. For remote `release:proof` the expected revision is mandatory. The check uses anonymous reads and detects a stale build or a verification page before a test creates accounts. A short SHA identifies a release for debugging. It cannot certify the source, CDN contents or a successful model response. The readiness counts reflect the database attached to that running instance.
+
 ## Runtime evidence
 
-`/api/ready` reports a short revision when Render supplies a full SHA and a boolean for configured model availability. It does not contact providers or test credits. The checked-in deployment uses `start:offline`. For an authorized model test, `start:bounded` requires explicit enablement, a model name, a private key and a positive process allowance. A synchronous reservation precedes each Gemini attempt. Processes and restarts do not share that counter. The evaluator records provider observations and independently checks explicit dietary restrictions against the seed. CI uses isolated mock provider settings.
+`scripts/start-production.mjs` loads private server settings before the compiled imports and disables Sarvam. `start:offline` forces all server providers off for its process, even if keys are present. `start:bounded` refuses incomplete chat credentials and turns off cloud audio. Each mode serves the same UI and MCP service. `scripts/check-modes.mjs` checks the compiled launchers through ephemeral loopback listeners with dummy settings and GET requests only.
+
+Chat uses `TWIGGY_ENABLE_GEMINI=true`, `GEMINI_MODEL` and `GEMINI_MAX_REQUESTS`. Transcription independently uses `GEMINI_VOICE_ENABLED=true`, `GEMINI_VOICE_MODEL` and `GEMINI_VOICE_MAX_REQUESTS`. Each reads `GEMINI_API_KEY` first and otherwise `GOOGLE_API_KEY`. Set just one. Both paths require explicit model names and a positive 1–99999 attempt limit without leading zeros. `TWIGGY_NO_MODEL=1` blocks both Google paths. Each process reserves before dispatch, counts failed attempts and never retries a provider call. The two counters are independent and shared across users in that process. New processes and restarts have fresh allowances. Use account-level controls for financial limits.
+
+For a clear selection, edit, correction, approval, tracking request, supported direct search or automatic voice browse, the controller can act without an LLM. For remaining supported free-form turns, `planner.ts` sends city, the redacted request and up to three truncated recent requests. It accepts one validated search or asks a question. A proposed add must use terms present in both the request and the selected menu item. Otherwise Genie shows choices. Neither the model nor the browser receives an MCP checkout capability in the chat flow. A 14-second SDK deadline, rate limit or provider failure can fall back to a safe literal browse. Unknown ingredients, ambiguous edits and checkout never become fallback writes. Browser speech uses a separate 18-second cloud deadline only after a new, deliberate recording. It can deliver a transcript, never an order.
+
+`/api/ready` reports the short Render revision, `model_enabled` and the app's chat allowance. `/api/voice/status` reports cloud voice availability. Neither checks external quota or local microphone support. The UI reports attempts and measured tokens for the current turn. A trace with zero model attempts still shows actual MCP calls. The independent release client explicitly opts out of model use. CI runs without private provider keys.

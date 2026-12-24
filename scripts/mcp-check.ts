@@ -1,102 +1,9 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { parseArgs } from 'node:util';
 import assert from 'node:assert/strict';
-
-const { values } = parseArgs({
-  options: { base: { type: 'string' }, revision: { type: 'string' }, release: { type: 'boolean' } },
-});
-const base = new URL(values.base || process.env.PUBLIC_BASE_URL || 'http://localhost:3000');
-const local = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
-if (
-  (base.protocol !== 'https:' && !(local && base.protocol === 'http:')) ||
-  base.username ||
-  base.password ||
-  base.pathname !== '/' ||
-  base.search ||
-  base.hash
-)
-  throw new Error('Use an HTTPS origin or local development origin.');
-const clients: Client[] = [];
+import { profile, values, base, http, verifyRevision, issue, connect, orderCount, disconnect } from './remote-client.js';
 let step = 'readiness';
 function mark(next: string) {
   console.log('PASS', step);
   step = next;
-}
-async function http(
-  path: string,
-  token?: string,
-  body?: object,
-  accept = 'application/json',
-  expected = 200,
-) {
-  const response = await fetch(new URL(path, base), {
-    method: body ? 'POST' : 'GET',
-    redirect: 'error',
-    signal: AbortSignal.timeout(path === '/api/ready' ? 100000 : 30000),
-    headers: {
-      accept,
-      ...(token ? { authorization: 'Bearer ' + token } : {}),
-      ...(body ? { 'content-type': 'application/json' } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  assert.equal(response.status, expected);
-  return response;
-}
-const profile = { diet: 'veg', city: 'Bengaluru', allergens: ['peanut'], budget: 500 };
-async function issue(p = profile) {
-  const data = await (await http('/api/eval/token', undefined, p)).json();
-  assert.deepEqual(Object.keys(data), ['token']);
-  assert(typeof data.token === 'string' && data.token.length > 10);
-  return data.token as string;
-}
-async function connect(token: string) {
-  const client = new Client({ name: 'twiggy-release-client', version: '1.0.0' });
-  clients.push(client);
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL('/mcp', base), {
-      requestInit: { redirect: 'error', headers: { Authorization: 'Bearer ' + token } },
-    }),
-  );
-  const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), [
-    'add_to_cart',
-    'cancel_order',
-    'get_menu',
-    'place_order',
-    'preview_order',
-    'search_restaurants',
-    'track_order',
-    'view_cart',
-  ]);
-  assert(
-    tools.every(
-      (t) =>
-        t.inputSchema.type === 'object' &&
-        t.outputSchema?.type === 'object' &&
-        t.outputSchema.properties?.result,
-    ),
-  );
-  async function call(name: string, args: Record<string, unknown> = {}, blocked = false) {
-    const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 20000 });
-    if (blocked) {
-      assert.equal(r.isError, true);
-      return;
-    }
-    assert(
-      !r.isError &&
-        r.structuredContent &&
-        typeof r.structuredContent === 'object' &&
-        'result' in r.structuredContent,
-    );
-    return r.structuredContent.result as any;
-  }
-  assert.equal((await call('view_cart')).lines.length, 0);
-  return call;
-}
-async function orderCount(token: string) {
-  return (await (await http('/api/orders', token)).json()).orders.length;
 }
 async function stream(token: string, id: string) {
   const r = await http('/api/orders/' + id + '/events', token, undefined, 'text/event-stream');
@@ -142,19 +49,30 @@ async function chat(token: string, message: string) {
 }
 async function run() {
   const ready = await (await http('/api/ready')).json();
-  if (values.revision) {
-    step = 'deployed revision (expected ' + values.revision.slice(0, 7) + ')';
-    assert(/^[a-f0-9]{7,40}$/i.test(values.revision));
-    assert.equal(ready.revision, values.revision.toLowerCase().slice(0, 7));
-    mark('readiness');
-  }
+  step = 'expected revision and UI build (use --revision for remote proof)';
+  const build = await verifyRevision(ready, !!values.release || !!values['proof-only']);
+  step = 'readiness';
   assert(ready.ok && ready.restaurants === 120 && ready.dishes === 3000 && ready.cities === 6);
   assert((await (await http('/api/health')).json()).ok);
-  if (values.release) {
-    assert.equal(ready.model_enabled, false);
-    assert.equal((await (await http('/api/voice/status')).json()).enabled, false);
-    const page = await (await http('/', undefined, undefined, 'text/html')).text();
-    assert(page.includes('id="root"') && page.includes('src="/assets/'));
+  if (values.release || values['proof-only']) {
+    const mode = values.mode ?? 'offline';
+    assert(['offline', 'gemini', 'voice', 'both'].includes(mode));
+    assert.equal(ready.model_enabled, mode === 'gemini' || mode === 'both');
+    const voice = await (await http('/api/voice/status')).json();
+    assert.equal(Boolean(voice.gemini?.enabled), mode === 'voice' || mode === 'both');
+    assert.equal((voice.sarvam ?? voice).enabled, false);
+    // Exhausted provider keys should never be advertised as a provider-free deployment.
+    if (mode === 'offline') {
+      assert.equal(ready.chat_quota?.limit, 0);
+      assert.equal(voice.enabled, false);
+      assert(!voice.gemini?.limit && !(voice.sarvam ?? voice).limit);
+    }
+    // Print only validated public fields. Never log a raw response or bearer.
+    console.log('Build', build, '| Catalogue', ready.restaurants, ready.dishes, ready.cities, '| Mode', mode);
+    if (values['proof-only']) {
+      console.log('PASS read-only UI, API, catalogue and mode checks');
+      return;
+    }
   }
   mark('bearer auth, fresh carts and eight typed MCP tools');
   await http('/mcp', undefined, {}, 'application/json', 401);
@@ -248,6 +166,25 @@ async function run() {
     const add = await chat(other, 'pehla wala add karo');
     assert(add.review && add.cart.total > 0 && add.cart.total <= 300);
     assert(!(await chat(other, 'nahi')).review && (await orderCount(other)) === 0);
+    mark('spoken search, ordinal selection, quantity and checkout without accidental approval');
+    const speaker = await issue();
+    const food = await chat(speaker, 'Kuchh dikha sakte hain kya food under 300');
+    assert(food.choices?.length && food.choices.every((d: any) => d.price < 300));
+    const dosas = await chat(speaker, 'kya aapke pass dosa item hai');
+    assert(dosas.choices?.length && dosas.choices.every((d: any) => /dosa/i.test(d.name)));
+    const noodles = await chat(speaker, 'hey can you show me like noodles or something Chinese item');
+    assert(noodles.choices?.length && /noodles/i.test(noodles.choices[0].name));
+    assert(!/no eligible|no match|couldn.t find/i.test(noodles.reply));
+    const options = await chat(speaker, 'show me Pav Bhaji');
+    const chosen = await chat(speaker, 'first option add kar do');
+    assert(chosen.cart.lines[0].dish_id === options.choices[0].id);
+    const doubled = await chat(speaker, 'do kar do');
+    assert(doubled.cart.total === 184 && doubled.review);
+    const quote = await chat(speaker, 'I am good place that order please');
+    assert(quote.review && quote.review.turn !== doubled.review.turn);
+    assert(quote.events.some((e: any) => e.tool === 'preview_order'));
+    assert(!quote.events.some((e: any) => e.tool === 'place_order'));
+    assert(!(await chat(speaker, 'no')).review && (await orderCount(speaker)) === 0);
   }
   console.log('PASS', step);
 }
@@ -259,5 +196,5 @@ try {
   );
   process.exitCode = 1;
 } finally {
-  await Promise.allSettled(clients.map((c) => c.close()));
+  await disconnect();
 }

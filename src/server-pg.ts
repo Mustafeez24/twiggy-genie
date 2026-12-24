@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { pool, query, transaction } from './db.js';
 import * as commerce from './commerce-pg.js';
 import { handleMcp } from './mcp/server.js';
-import { modelAvailable } from './agent/provider-budget.js';
+import { chatStatus } from './agent/provider-budget.js';
 import { installGeminiVoice } from './gemini-voice.js';
 import { installVoice } from './sarvam/voice.js';
 import { cities } from './preferences.js';
@@ -17,6 +17,7 @@ import { transcript } from './agent/archive.js';
 import { streamOrder } from './order-stream.js';
 import { bursts, httpPolicy, mcpOrigin, publicOrigin } from './http-policy.js';
 import { constraints, edit } from './rules.js';
+import { shortRevision } from './revision.js';
 const app = express();
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY_HOPS === '1') app.set('trust proxy', 1);
@@ -86,15 +87,17 @@ app.get('/api/ready', async (_req, res) => {
     );
     const row = r.rows[0],
       ok = row.restaurants === 120 && row.dishes === 3000 && row.cities === 6;
-    const sha = process.env.RENDER_GIT_COMMIT;
+    const chat = chatStatus();
     res
+      .set('Cache-Control', 'no-store')
       .status(ok ? 200 : 503)
       .json({
         ok,
         ...row,
         evaluation_version: 1,
-        revision: sha && /^[a-f0-9]{40}$/i.test(sha) ? sha.slice(0, 7) : null,
-        model_enabled: modelAvailable(),
+        revision: shortRevision(process.env.RENDER_GIT_COMMIT),
+        model_enabled: chat.enabled,
+        chat_quota: { limit: chat.limit, remaining: chat.remaining },
       });
   } catch {
     res.status(503).json({ ok: false });
@@ -385,5 +388,11 @@ const errors: express.ErrorRequestHandler = (err, _req, res, _next) => {
   res.status(status).json({ error: status === 500 ? 'service_error' : 'invalid_body' });
 };
 app.use(errors);
-if (process.env.NODE_ENV !== 'test') app.listen(port, () => console.log(`Twiggy Genie listening on ${port}`));
+if (process.env.NODE_ENV !== 'test') {
+  // Ephemeral test listeners are restricted to the loopback interface.
+  const server = app.listen({ port, ...(port === 0 ? { host: '127.0.0.1' } : {}) }, () => {
+    const address = server.address();
+    if (address && typeof address !== 'string') console.log(`Twiggy Genie listening on ${address.port}`);
+  });
+}
 export { app };

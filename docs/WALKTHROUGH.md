@@ -1,61 +1,79 @@
-# Twenty-minute Twiggy Genie rehearsal
+# Twiggy Genie · 20-minute AI walkthrough
 
-Use these notes to practise, then explain each choice in your own words. Use [the deployed demo](https://twiggy-genie-l3on.onrender.com) and set `$base = 'https://twiggy-genie-l3on.onrender.com'` in PowerShell. Explain that this deployment uses the catalogue and MCP tools with the external model planner and cloud voice disabled. Before presenting, open the web app in an incognito window and warm up the first request. Prepare a second terminal with `npm.cmd run release:check -- --base $base --revision (git rev-parse HEAD)`. Close all tabs or terminal windows showing tokens. These are simulated orders.
+Use the submitted revision. Keep the app, a second terminal and the source tree open. Prepare an empty demo and, separately, a seeded development database. Do not show keys, bearer tokens, private addresses, request headers or checkout IDs. Keep a short release log ready so a five-minute expiry check does not consume the interview.
 
-## 00–03 • What a real user can do
+## Seven questions to rehearse
 
-Show **Try demo**. Use Bengaluru, vegetarian, peanut excluded, ₹500. Type **Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian**. Open tool activity and point to a single option whose price, ETA and diet all match. Show that no order exists. Ask for the first option and decline with **no**. Show the unchanged cart. Remove the item before the next scenario.
+1. **Why does the confirmation ID live in code?** In `src/commerce-pg.ts`, `preview` binds a five-minute, single-use ID to the owner, cart, profile and priced items. `place` rechecks the quote and current eligibility. Exactly ₹2,000 needs one approval. Above ₹2,000 the first approval issues a new ID for a second review. An external assistant must ask its human at each stage.
+2. **How does another assistant connect?** `scripts/remote-client.ts` posts a fresh profile to `/api/eval/token`, uses the bearer with the official Streamable HTTP client at `/mcp`, and inspects all eight schemas. `src/mcp/server.ts` binds the verified user to the tools. The web agent uses the same endpoint through `src/agent/tools.ts`.
+3. **When does Genie ask instead of acting?** `src/agent/order.ts` uses the active list and cart version. “Doas” asks about spelling. “Yes” only runs that search. “Make first 2” picks two of result one. A restaurant change waits for **Switch restaurant**, then a separate yes on the new review. An ambiguous reference triggers a question.
+4. **What stops duplicate orders?** In `place`, PostgreSQL locks the owner's cart and confirmation with `FOR UPDATE`. A conditional update consumes a still-unused, unexpired ID. Receipt, items and cart changes commit together. Two racing requests produced one receipt. After a lost response, read the owner's orders before retrying.
+5. **How do you handle prompt injection?** `src/commerce-pg.ts` filters labels with `menuLabel` and checks eligibility in code. Tool results omit raw descriptions. The independent client checked all eight injected descriptions and verified that browsing left baskets and orders unchanged. Allergen checks rely on menu data and cannot certify kitchen cross-contact.
+6. **Why did five tasks remain unresolved?** The independent scorer in `scripts/evaluation/scorer.ts` counted missing catalogue matches in Pune, Delhi and Mumbai as failures (5, 15, 20). “Light” had no nutrition data and Spice House 7 was missing (2, 6). All five stay in the denominator. We recorded 20/25 with no detected violations. I would ask permission to broaden the search.
+7. **What did Gemini actually do?** This run made zero model calls. `src/agent/planner.ts` can request a validated search or clarification under an explicit per-process allowance. `scripts/start-offline.mjs` prevents server provider calls. The browser can run the same MCP flow with typed input. Speech recognition can use a browser vendor's service. Checkout always stays with the controller.
 
-Explain the three pieces. React talks to Express. Genie uses the official MCP client on the server. The eight tools and REST routes share the same PostgreSQL commerce functions. The authenticated user comes from a verified token and a current database session.
+## Timed demonstration
 
-## 03–06 • Multi-turn reasoning and a blocked edit
+### 0–2 min · What did you build?
 
-Start a new chat with an empty cart. Search **Show masala dosa**, verify the first option reads ₹272, then choose **Add first**. Say **need 2**. ₹544 exceeds the ₹500 limit. Show the single original line, no second portion, and no valid pending approval. **Place the order** requests another preview. It cannot place the order. Type **yes** only after checking the new total. Leave the timeline open while showing the code.
+“I built a simulated food-ordering service, a remote MCP server and a web assistant that uses the same tools. A user can discover dishes, edit an order and approve it. There is no payment or real delivery.”
 
-Open `src/agent/order.ts` at `runTurn`, `shortCount`, `review` and `publicReview`. A number after a list selects a result. A quantity during a unique cart review edits that line. Missing or ambiguous targets trigger a question. A change invalidates the pending approval. The model can propose search filters or ask for clarification. It cannot consent. Tool events stream before the final reply is emitted in lines. This is not token-by-token model streaming.
+Show **Try demo**. In Bengaluru use the vegetarian, peanut-excluding profile. Send “Order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian”. Show a matching dish and the trace. Pick one, compare the review with the cart, then approve this simulation and let the tracker run while you explain.
 
-If asked about memory, type **Show me the menu for R085** followed by **under ₹300**. Point to `refine` in `src/agent/browse.ts`. Explain why an old choice cannot change an edited cart. The optional restaurant switch in `runTurn` requires specific permission and a fresh order preview.
+### 2–4 min · Where is the AI?
 
-## 06–10 • External MCP client and isolation
+Open `src/agent/chat.ts`, `order.ts` and `planner.ts`. The controller loads the current cart and user-scoped conversation. It routes an unambiguous local search or edit directly. For free-form requests needing help, an enabled Gemini planner can propose one typed search or clarification. Code validates filters, applies restrictions and uses the authenticated SDK client. A named search result is never proof of consent.
 
-Run the release check in the second terminal. Show `scripts/mcp-check.ts` at `connect` and `run`. This is an independent SDK process using HTTP. Explain the fresh bearer token request and typed discovery in `src/mcp/server.ts` and `src/mcp/outputs.ts`. Show the normal path through search, menu, cart, preview, placement, tracking and cancellation.
+Open **Tool activity**. Explain what the current turn actually used. On the provider-free deployment say “This turn used MCP and zero model requests.” A configured flag cannot prove a model answered. Show `scripts/check-modes.mjs` if asked how offline and production settings are tested.
 
-For a manual Inspector demo use the README setup with a separate fresh profile. Call `add_to_cart` with `{"dish_id":"D0010"}` on the peanut-excluding vegetarian profile. Check that `view_cart` stays empty. Repeat with `D0001`, then preview. Avoid displaying the full approval value on a recording. A different user cannot track the receipt or consume that approval.
+### 4–6 min · How do you decide when to ask?
 
-## 10–13 • Why approval lives in code
+In a new conversation with an empty cart send “doas”, “yes”, “make first 2”. Spelling approval only searches. Two ₹272 servings exceed a ₹500 budget. A rejected edit must leave the previous basket intact. Without a list or a unique target, ask one clarifying question.
 
-Open `src/commerce-pg.ts` at `preview` and `place`. A preview is a five-minute commitment to a particular user, profile, address, basket version, line prices and constraints. The transaction locks rows, rechecks availability, totals and restrictions, then consumes the approval. A repeated call cannot place a second order. If a response is lost, read receipts before considering another preview.
+Point to `spelling.ts`, `browse.ts`, `hinglish.ts`, `follow-ups.ts` and `order.ts`. “First option add kar do” selects one displayed item. “Do kar do” changes a unique quantity. A list is tied to the cart version, so a stale result cannot silently edit a newer basket.
 
-Show the ₹2,058 group in the release check. Use a Hyderabad vegetarian user with no exclusions and a ₹3,000 budget. Six units of D0076 at ₹343 reach stage one. The first approval issues a different ID and leaves zero orders. Only the second approval on stage two creates the receipt. ₹2,000 uses one approval. ₹2,001 needs two. Neither raises the budget. The external client is responsible for obtaining human permission. A bearer token and protocol sequence alone cannot prove someone read a screen.
+### 6–8 min · How can another assistant use it?
 
-## 13–15 • Guardrails and tracking
+Show `scripts/remote-client.ts`, `scripts/external-mcp.ts`, `src/agent/tools.ts`, `src/mcp/server.ts` and `outputs.ts`. The independent SDK client obtains a fresh bearer via `POST /api/eval/token`, connects to `/mcp` over Streamable HTTP, lists eight schemas and checks actual structured results. Run the fast command on your own local service.
 
-Return to the delivered order. Explain the clock in `src/lifecycle.ts`. A timer wakes the process, while the database creation time determines which transitions are due. The read path catches up after a restart. The authenticated stream in `src/order-stream.ts` checks session validity and stops at a terminal state.
-
-In `src/rules.ts` show how `tighten` unions exclusions and keeps the smallest budget. The server checks again on a cart edit, preview and placement. Show the guard suite's untrusted restaurant descriptions. The response includes whitelisted catalogue facts, never the raw instructions. Menu labels cannot establish kitchen cross-contact.
-
-## 15–18 • One measured failure and its fix
-
-Open the results in the README and `scripts/evaluation/scorer.ts`. The original combined query stopped after viewing the cart because the provider-independent parser could not combine spice, diet, allergy, ETA and price. The filters now apply to one candidate, and the selected result retains the constraints. Show `filteredBrowse` in `src/agent/planner.ts` and the combined-filter regression in `tests/guards.integration.test.ts`.
-
-The first filter fix improved the same 25 supplied intents from 6 passes to 20 with the original scorer. The later scorer adds independent checks for restrictions in the request. The latest build still passed 20 of 25. The latest isolated run had three failures and two manual reviews. No violations were detected. Do not call this a Gemini or organizer score. Pune lacked the requested paneer biryani. Inventing a price to demonstrate double confirmation would be misleading. The separate Hyderabad test demonstrates the boundary on a real catalogue item.
-
-## 18–20 • Bonus and limitations
-
-In a fresh demo choose **Try Hinglish**, send it, type **pehla wala add karo**, then **nahi**. Verify no purchase. Show **Ideas for now**. Explain that **My usual** revalidates the current user's past delivered items against today's restrictions. On a supported browser, dictate “Show masala dosa and pav bhaji”. Check that one message appears automatically. Compare the two restaurant IDs and explain why Genie asks you to choose before adding. Play the answer using **Listen**. Explain why even a spoken “yes” needs review and a separate Send action. Cloud speech and provider fallback are disabled. Mention your actual host, last public check and model evidence only after verifying them.
-
-## Five questions to answer from the code
-
-1. Where do `auth` and `allTools` prevent an argument from selecting another user's cart?
-2. Why does `place` check individual line prices even when the total is unchanged?
-3. Why can’t “yes” accept a restaurant switch, and how do `begin` and `publicReview` prevent stale approvals?
-4. How does `reconcile` prevent an overdue cancellation after a server restart?
-5. Which evidence distinguishes a safe refusal, a strict task failure and a manual review?
-
-## Three-line submission draft
-
-```text
-Twiggy Genie finds meals by diet, budget and ETA, supports Hinglish edits and tracks simulated orders after confirmation.
-React and Express use eight authenticated MCP tools backed by PostgreSQL. The public demo runs with the optional Gemini planner off.
-Next I would measure model-assisted ordering against the same 25 requests and compare where it helps.
+```powershell
+npm.cmd run mcp:external -- --base http://localhost:3000
 ```
+
+Name all eight in order. `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. Explain the separate slow `--expiry` run. These 15 cases are our regression scenarios. The competition's hidden cases are unknown.
+
+### 8–10 min · How are user data and restrictions protected?
+
+`src/server-pg.ts` validates the signed bearer and persisted session. The authenticated user ID is bound to each tool handler. `migrations/001_initial.sql` links profiles, addresses, preferences, carts, order lines and conversation history to the owner. Show the second-user denial in `tests/live-session.integration.test.ts`.
+
+`rules.ts` merges allergy lists and keeps the strictest budget and ETA. `commerce-pg.ts` checks these at edits, review and placement, including the total across all portions. An unavailable kitchen cannot accept orders. Raw descriptions stay outside model input and tool output. Suspicious display labels are quarantined. Allergy checks use menu labels, with no guarantee about kitchen cross-contact.
+
+### 10–12 min · Why does the confirmation ID live in code?
+
+“An LLM can misunderstand consent. The database transaction can enforce what was approved.” Show `preview` and `place` in `src/commerce-pg.ts`. The private five-minute ID binds the owner, cart and profile versions, delivery details, line prices and quantities. The server locks rows, rechecks data and consumes the ID once. A concurrent replay cannot create a second receipt. The UI sends a separate turn reference.
+
+For ₹2,058, six D0076 servings at ₹343 each, approval one returns a new stage-two review. A separate approval must supply its ID and the second-stage flag. The handbook says **above** ₹2,000. The boundary tests cover ₹2,000 and ₹2,001. A third-party MCP client is responsible for asking the human. The server proves protocol authorization.
+
+### 12–14 min · What happens when the restaurant changes?
+
+Use a separate Bengaluru demo with non-vegetarian diet, peanut exclusion and ₹1,000. Send “Show chilli paneer”, “Add option 3”, “doas”, “yes”, “make first 2”. Check the original ₹272 cart stays visible. Only **Switch restaurant** can replace it with the ₹544 two-dosa basket. A new review still requires its own yes. Say “no” and show the cart is preserved.
+
+Open the browser regression in `tests/browser/language.spec.ts`. Explain how the offer is bound to session, cart version and expiry. “I am good place that order please” requests a new review. A question or mixed edit cannot approve it.
+
+### 14–16 min · How do delivery, cancellation and recovery work?
+
+Return to the earlier order. The screen should show **Placed → Accepted → Preparing → Out for delivery → Delivered**. `order-stages.ts` sets the demonstration clock at 0, 15, 120, 150 and 180 seconds. `lifecycle.ts` reconciles elapsed time under a row lock. A cancellation is allowed before preparation. `order-stream.ts` pushes authenticated SSE snapshots to `OrderTracker.tsx`. A reload catches up.
+
+Distinguish this demo from the actual estimate. ETA combines preparation and rounded-up travel at 25 km/h using Haversine distance. A single-restaurant basket takes its slowest preparation time. In `scripts/persistence-check.ts`, a lost placement reply and process restart still leave one trackable receipt.
+
+### 16–18 min · What failed in evaluation and what changed?
+
+“The first combined request used to lose restrictions and stop at a clarification. I moved explicit limits into one search and reapplied them through checkout. Case 1 now passes. An ETA change after selection can still block placement.” Point to `tests/live-session.integration.test.ts` and the historical comparison in the README.
+
+`scripts/eval.ts` selects fixed IDs. `journey.ts` drives a fresh profile through the public chat API. `scorer.ts` checks the expected result against independent data. `metrics.ts` aggregates outcomes, calls, latency and cost. Report **20/25** with three missing catalogue matches and two manual reviews. Case 5 lacks paneer biryani in Pune, case 15 lacks chicken biryani in Delhi and case 20 lacks a Mumbai dessert. Case 2 asks for “light” without nutrition data. Case 6 names an absent venue. Keep them in the denominator. A safe refusal can still be a task failure. The 312 Vitest passes measure different behavior.
+
+### 18–20 min · What works in voice and what remains uncertain?
+
+Open **Voice input** and explain the read-only auto-send path in `src/web/Voice.tsx`, `browser-speech.ts` and `src/food-language.ts`. Indian English Web Speech is the default. To demonstrate on a tested device, try “Show Pav Bhaji” and **Listen**. A spoken yes stays a draft. A new explicit cloud recording can use `src/gemini-voice.ts` only with separate configuration and allowance. No cloud call is needed for the scripted tests. Do not claim live speech quality from mocks.
+
+Close with **Ideas for now**, the India-time suggestions and the delivered-order preference lookup in `src/agent/suggestions.ts`. State which features you verified live. Next steps include testing a verified free model on the same intents, a shared quota across replicas and better human review for missing items.

@@ -298,3 +298,37 @@ for (const api of ['SpeechRecognition', 'webkitSpeechRecognition']) {
     },
   );
 }
+
+test('Hinglish voice browsing, ordinal, quantity and explicit checkout stay in sync', async ({ page }) => {
+  await speech(page);
+  await page.goto('/');
+  for (const [phrase, match] of [
+    ['Kuchh dikha sakte hain kya food under 300', /₹/],
+    ['kya aapke pass dosa item hai', /Dosa/i],
+    ['hey can you show me like noodles or something Chinese item', /Hakka Noodles/i],
+    ['show me pav bhaji', /Pav Bhaji/i],
+  ] as const) {
+    await dictate(page, phrase, true);
+    await expect(page.locator('.results')).toContainText(match);
+    await expect(page.locator('.results')).not.toContainText(/No eligible match/i);
+    await expect(page.locator('aside')).toContainText('Your cart is empty');
+  }
+  for (const [message, total] of [
+    ['first option add kar do', '₹92'],
+    ['do kar do', '₹184'],
+    ['I am ok with that please play Say order and confirm', '₹184'],
+    ['I am good place that order please', '₹184'],
+  ] as const) {
+    await dictate(page, message);
+    await button(page, 'Send message').click();
+    await expect(page.locator('.mine').last()).toHaveText(message);
+    await expect(button(page, 'Voice input')).toBeEnabled();
+    await expect(page.locator('.approvals')).toBeVisible();
+    await expect(page.locator('aside')).toContainText(total);
+    await expect(page.locator('.tracker')).toHaveCount(0);
+  }
+  await dictate(page, 'yes');
+  await expect(page.locator('.tracker')).toHaveCount(0);
+  await button(page, 'Send message').click();
+  await expect(page.locator('.tracker')).toBeVisible();
+});

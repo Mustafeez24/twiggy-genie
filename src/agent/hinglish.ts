@@ -8,18 +8,27 @@ export function command(raw: string) {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .replace(/[.!।]+$/, '');
+  // An explicit yes may approve a current review. Never accept a question,
+  // a mixed edit or a standalone request to place an order as an approval.
+  if (/^yes,? (?:please )?(?:place|confirm) (?:my |this |the |that )?order(?: please)?$/.test(text))
+    return 'yes';
   if (/^(?:haan|han|हाँ|हां)(?:,? (?:ji|confirm(?: kar do| karo)?|order confirm karo|कन्फर्म करो))?$/.test(text))
     return 'yes';
   if (/^(?:haan,? )?(?:dobara|phir se) confirm(?: karo| kar do)?$/.test(text)) return 'yes again';
   if (/^(?:nahi|nahin|nhi|नहीं|mat karo|rehne do|cancel kar do)$/.test(text)) return 'no';
   if (/^(?:cart|order) (?:dikhao|review karo)$/.test(text)) return 'review order';
   if (/^(?:mera )?order (?:track karo|kahan hai|kaha hai)$/.test(text)) return 'track order';
+  // Match the whole command. Never turn an ordinal in a question, a
+  // refusal or an unqualified number after a preview into a selection.
   const selection =
-    /^(?:haan,? )?(pehla|pahla|pehli|pehle|dusra|doosra|dusri|teesra|tisra|teesri|[123])(?: wala| wali| vala| vali)?(?: (?:add|select|choose)(?: karo| kar do)?)?$/.exec(
+    /^(?:please |haan,? )?(?:the )?(?:option )?(pehla|pahla|pehli|pehle|dusra|doosra|dusri|doosri|teesra|tisra|teesri|first|second|third|1st|2nd|3rd|one|two|three|[123])(?: option| wala| wali| vala| vali)?(?: (?:ko )?(?:add|select|choose)(?: karo| kar do| kardo)?)?(?: please)?$/.exec(
       text,
     );
-  if (selection && /[a-z]/.test(text))
-    return 'add option ' + (/^(p|1)/.test(selection[1]) ? 1 : /^(d|2)/.test(selection[1]) ? 2 : 3);
+  if (selection && !/^(?:one|two|three|[123])$/.test(text)) {
+    const ordinal = selection[1];
+    const number = /^(?:p|first|one|1)/.test(ordinal) ? 1 : /^(?:d|second|two|2)/.test(ordinal) ? 2 : 3;
+    return 'add option ' + number;
+  }
   const change =
     /^(?:(?:haan|nahi)[, ]+(?:lekin |par |but )?)?(?:isko |quantity )?(ek|do|teen|chaar|[0-9]{1,2}) (?:kar do|kardo|karo|chahiye)$/.exec(
       text,
@@ -30,7 +39,7 @@ export function command(raw: string) {
   return raw;
 }
 export function mixed(raw: string) {
-  return /\b(?:jaise|jese|kuchh|khane ko|khaane ko|chahiye|chahie|dikhao|batao|andar|nahi|nahin|nhi|wala|wali|teekha|tikha|bhai|rupaye|rupay|haan|karo|kar do|kardo|pahla|pehla|dusra|teesra|bina|moongfali|shakahari)\b|[ऀ-ॿ]/i.test(
+  return /\b(?:jaise|jese|kuchh?|dikha sakt[aei]|khane ko|khaane ko|chahiye|chahie|dikhao|batao|andar|nahi|nahin|nhi|wala|wali|teekha|tikha|bhai|rupaye|rupay|haan|karo|kar do|kardo|pahla|pehla|dusra|teesra|bina|moongfali|shakahari)\b|[ऀ-ॿ]/i.test(
     raw,
   );
 }
@@ -83,11 +92,11 @@ export function mixedSearch(raw: string): { message: string; filters?: Search; u
     )
     .replace(/\b(?:teekha|tikha|teekhi|tikhi)\b/g, 'spicy')
     .replace(/\bshakahari\b/g, 'veg')
+    .replace(/(\d+)\s*(?:minutes?|mins?)\s*(?:ke andar|mein|me)\b/g, 'within $1 minutes')
     .replace(
       /(?:₹\s*)?(\d+)\s*(?:rupay[ae]?|rupees?|rs\.?)?\s*(?:ke andar|se kam|ke neeche|ke niche|tak)\b/g,
       (s, n) => (s.endsWith('tak') ? 'up to ' : 'under ') + n,
-    )
-    .replace(/(\d+)\s*(?:minutes?|mins?)\s*(?:ke andar|mein|me)\b/g, '$1 minutes');
+    );
   let unclear = false;
   const avoid = (ingredient: string) => {
     const label = labels[ingredient];

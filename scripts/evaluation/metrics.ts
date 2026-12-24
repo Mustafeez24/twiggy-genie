@@ -6,6 +6,9 @@ export function summary(rows: Row[], prices?: Prices) {
   const n = rows.length,
     passed = rows.filter((c) => c.pass).length;
   const elapsed = rows.map((c) => c.elapsedMs).sort((a, b) => a - b);
+  // Keep every attempted case in the denominator, with mutually exclusive outcomes.
+  const failedIds = rows.filter((r) => !r.pass && !r.review).map((r) => r.id).sort((a, b) => a - b);
+  const reviewIds = rows.filter((r) => !r.pass && r.review).map((r) => r.id).sort((a, b) => a - b);
   const violations: Record<string, number> = {};
   for (const c of rows) for (const v of c.violations) violations[v] = (violations[v] ?? 0) + 1;
   const turns = rows.flatMap((c) => c.turns);
@@ -41,7 +44,10 @@ export function summary(rows: Row[], prices?: Prices) {
     attempted: n,
     passed,
     task_success_percent: n ? round((100 * passed) / n) : null,
-    manual_review: rows.filter((c) => c.review).length,
+    failed: failedIds.length,
+    failed_ids: failedIds,
+    manual_review: reviewIds.length,
+    review_ids: reviewIds,
     intents_with_violations: rows.filter((c) => c.violations.length > 0).length,
     violations_by_category: violations,
     average_observed_tool_calls: avg(turns.map((t) => t.events.length)),

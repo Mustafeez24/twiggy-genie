@@ -50,6 +50,8 @@ type Choice = {
   allergens: string[];
 };
 const key = 'twiggy-token';
+const stamp = document.querySelector<HTMLMetaElement>('meta[name="twiggy-revision"]')?.content;
+const buildLabel = stamp && /^[a-f0-9]{7}$/.test(stamp) ? 'Build ' + stamp : 'Build details';
 const samples = [
   { photo: 'masala-dosa.webp', title: 'Masala dosa', prompt: 'Show masala dosa' },
   { photo: 'chilli-paneer.jpg', title: 'Chilli paneer', prompt: 'Show chilli paneer' },
@@ -81,6 +83,7 @@ function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [partial, setPartial] = useState('');
   const [review, setReview] = useState<Review | null>(null);
+  const [plannerNote, setPlannerNote] = useState('');
   const [trace, setTrace] = useState<Trace[]>([]);
   const [notice, setNotice] = useState('');
   const conversation = useRef<HTMLDivElement>(null);
@@ -93,6 +96,7 @@ function App() {
     setOrderId('');
     setReview(null);
     setTrace([]);
+    setPlannerNote('');
     setChoices([]);
     setNotice('');
     setPartial('');
@@ -259,6 +263,7 @@ function App() {
     setChoices([]);
     setBusy(true);
     setTrace([]);
+    setPlannerNote('');
     setNotice('');
     setPartial('');
     setText('');
@@ -302,6 +307,19 @@ function App() {
           if (event.cart) setCart(event.cart);
           if (event.type === 'done') {
             complete = true;
+            const usage = event.usage;
+            if (usage?.calls === 0) setPlannerNote('No model call for this turn');
+            else if (usage?.calls > 0) {
+              const tokens =
+                typeof usage.total_tokens === 'number' ? ' · ' + usage.total_tokens + ' tokens' : '';
+              setPlannerNote(
+                'Planner · ' +
+                  usage.calls +
+                  (usage.calls === 1 ? ' attempt' : ' attempts') +
+                  (usage.model ? ' · ' + usage.model : '') +
+                  tokens,
+              );
+            }
             if (event.order_id) setOrderId(event.order_id);
             setReview(event.review);
             setChoices(event.choices ?? []);
@@ -573,6 +591,7 @@ function App() {
                       Tool activity · {trace.length} {trace.length === 1 ? 'call' : 'calls'}
                       <ChevronDown size={13} />
                     </summary>
+                    {plannerNote && <div>{plannerNote}</div>}
                     {trace.map((e) => (
                       <div key={e.step}>
                         {e.tool.replaceAll('_', ' ')} · {e.state}
@@ -688,6 +707,9 @@ function App() {
             Simulated ordering · No real purchases
           </span>
           <span>Menu labels only. Cross-contact information is unavailable.</span>
+          <a href="/api/ready" target="_blank" rel="noopener noreferrer" title="Open service readiness in a new tab">
+            {buildLabel}
+          </a>
         </footer>
       </main>
       {recording && token && (
