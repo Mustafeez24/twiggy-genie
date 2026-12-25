@@ -419,6 +419,8 @@ On 22 Dec 2026 all 21 ordering checks passed locally. The full Vitest run includ
 
 ## Hinglish and suggestions
 
+Try “Mujhe 300 rupaye ke andar kuch spicy vegetarian khana chahiye peanuts ke bagair.” Genie treats “peanuts ke bagair” and “moongphali ke bina” as exclusions. The limit is strictly below ₹300. Selecting a dish keeps the restrictions and opens a review. An unrecognised exclusion needs clarification.
+
 Use **Try Hinglish** to fill an editable example. Send “₹300 ke andar spicy veg chahiye, peanut nahi”, then “pehla wala add karo”. Check the cart before sending “do kar do”. If the total would exceed the limit, the previous quantity remains and the old approval expires. Ask “cart dikhao” for another review. “nahi” declines it. “haan” confirms an active review. A question such as “haan?” cannot approve it. The supported phrases cover common requests, edits and confirmations. Responses may mix Hindi and English.
 
 **Ideas for now** uses Indian meal times, the current city and the remaining budget. **My usual** checks the current user's delivered orders. It suggests single servings at current prices, with a fresh eligibility check and no automatic reorder. Both work with the language models switched off.
@@ -470,6 +472,12 @@ For a separately authorized cloud test, first verify your AI Studio project's fr
 | `GEMINI_VOICE_MAX_REQUESTS` | Positive per-process request limit, e.g. `2`. Defaults to zero. |
 
 Keep `TWIGGY_ENABLE_GEMINI=false`, `SARVAM_VOICE_ENABLED=false` and `SARVAM_FALLBACK_ENABLED=false` for a transcription-only test. Stop the offline server and use `npm.cmd run start:production` after building. Check the `gemini` object from `/api/voice/status`. This checks configuration and remaining attempts only. Each attempted clip counts even on failure. A restart resets the counter and additional processes have independent counters. The cap cannot guarantee zero account charges. Never put keys in client code, a `VITE_` variable, Git or screenshots. Restore `npm.cmd run start:offline` afterwards.
+
+### If a Gemini recording fails
+
+The app counts attempted uploads even on failure and never retries the clip. The dialog shows the remaining server allowance after the request finishes. When available, choose **Browser** and start a new recording, or type the request. Browser recognition can use the browser provider’s online service. A voice search skips the chat planner, so “No model call for this turn” can appear after a successful transcription.
+
+The Gemini adapter reports access, input, timeout, connection and response errors without forwarding provider text. It requests minimal thinking for `gemini-helium` only. To exercise the failure and recovery paths locally, build first, then run `npm.cmd run test:threads -- tests/gemini-response.test.ts tests/gemini-voice.integration.test.ts tests/live-session.integration.test.ts` and `npm.cmd run browser:test -- browser-speech.spec.ts voice.spec.ts`. Tests use simulated provider responses and require the usual development database and dataset.
 
 ## Optional Sarvam integration
 

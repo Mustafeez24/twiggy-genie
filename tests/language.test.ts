@@ -1,3 +1,5 @@
+import { mixed, mixedSearch } from '../src/agent/hinglish.js';
+import { explicitLimits } from '../src/agent/planner.js';
 import { automaticFoodSearch } from '../src/food-language.js';
 import { menuMatch } from '../src/food-query.js';
 import { it, expect } from 'vitest';
@@ -192,4 +194,21 @@ it('asks for a shorter list before a search can silently lose foods', () => {
   expect(() => browsePhrase('show me dosa and idli, pav bhaji and hakka noodles', true)).toThrow(
     /three dishes/,
   );
+});
+
+it.each([
+  ['peanuts ke bagair', ['peanut']],
+  ['moongphali ke bina', ['peanut']],
+  ['peanuts nahi hona chahiye', ['peanut']],
+  ['bagair groundnuts ke', ['peanut']],
+  ['bina peanuts ke', ['peanut']],
+  ['peanuts aur soya ke baghair', ['peanut', 'soy']],
+  ['peanuts, doodh aur kaju ke bina', ['dairy', 'peanut', 'tree_nut']],
+])('binds %s to the exclusions, leaving the dish intact', (suffix, allergens) => {
+  const query = 'Show masala dosa ' + suffix;
+  expect(mixed(query)).toBe(true);
+  const result = mixedSearch(query);
+  expect(result.unclear).toBeFalsy();
+  expect(result.filters?.query).toBe('masala dosa');
+  expect(explicitLimits(result.message).allergens?.sort()).toEqual(allergens);
 });

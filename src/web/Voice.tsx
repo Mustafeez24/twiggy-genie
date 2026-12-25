@@ -19,6 +19,22 @@ const voiceError = (status: number, code?: string) => {
       return limitMessage;
     case 'disabled':
       return 'Voice is turned off on this server.';
+    case 'gemini_access':
+      return 'Gemini denied access to transcription. Check the server key and model permissions.';
+    case 'gemini_model':
+      return 'The configured Gemini transcription model is unavailable.';
+    case 'gemini_input':
+      return 'Gemini rejected the recording or transcription settings.';
+    case 'gemini_timeout':
+      return 'Gemini took too long to transcribe the recording.';
+    case 'gemini_busy':
+      return 'Gemini is busy right now.';
+    case 'gemini_network':
+      return 'Twiggy could not reach Gemini.';
+    case 'gemini_response':
+      return 'Gemini returned an unreadable transcript.';
+    case 'gemini_unavailable':
+      return 'Gemini transcription is unavailable right now.';
     case 'provider_access':
       return 'Sarvam denied access. Check the server API key and model access.';
     case 'credits_exhausted':
@@ -221,7 +237,7 @@ export function VoiceDialog({
             signal: AbortSignal.any([signal, AbortSignal.timeout(24000)]),
           });
           if (!res.ok) throw await failure(res);
-          const data = await res.json();
+          const data = await res.json().catch(() => null);
           if (
             typeof data?.transcript !== 'string' ||
             !data.transcript.trim() ||
@@ -232,7 +248,11 @@ export function VoiceDialog({
           received(data.transcript);
         } catch (e) {
           if (!signal.aborted) {
-            report(explain(e));
+            const hint =
+              method === 'gemini' && browser
+                ? ' Choose Browser for a new recording without using a Gemini attempt.'
+                : '';
+            report(explain(e) + hint);
             set('ready');
           }
         } finally {
@@ -430,7 +450,7 @@ export function VoiceDialog({
             )}
           </>
         )}
-        {budget?.limit != null && budget.remaining != null && (
+        {phase !== 'waiting' && budget?.limit != null && budget.remaining != null && (
           <small className="voiceBudget">
             {budget.remaining} of {budget.limit} server attempts left.{' '}
             {method === 'gemini' ? 'Each Gemini clip uses one.' : 'Transcribing and listening each use one.'}{' '}

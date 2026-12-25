@@ -218,3 +218,45 @@ describe('Whole-utterance approvals', { timeout: 90000 }, () => {
     expect(await a.orders()).toHaveLength(1);
   });
 });
+
+describe('Hinglish voice exclusions', { timeout: 120000 }, () => {
+  const message = 'Mujhe 300 rupaye ke andar kuch spicy vegetarian khana chahiye peanuts ke bagair.';
+  it('searches the spoken request without a planner or checkout side effects', async () => {
+    const a = await customer();
+    const result = await a.api('/api/chat', { message, voiceSearch: true });
+    expect(result.choices, result.reply).toHaveLength(3);
+    expect(result.usage.calls).toBe(0);
+    expect(result.events.map((e: any) => e.tool)).toEqual(['view_cart', 'search_restaurants']);
+    for (const d of result.choices) {
+      expect(d.price).toBeLessThan(300);
+      expect(d.veg_type).toBe('veg');
+      expect(d.spice_level).toBeGreaterThanOrEqual(3);
+      expect(d.allergens).not.toContain('peanut');
+    }
+    expect(result.cart.lines).toEqual([]);
+    expect(result.review).toBeNull();
+    expect(await a.orders()).toEqual([]);
+  });
+
+  it('keeps the spoken limits through selection and explicit checkout without relying on the profile', async () => {
+    const a = await customer({ diet: 'nonveg', allergens: [] });
+    const result = await a.chat(message);
+    expect(result.choices, result.reply).toHaveLength(3);
+    const selected = await a.chat('pehla wala');
+    expect(selected.cart.lines[0].dish_id).toBe(result.choices[0].id);
+    expect(selected.cart.constraints).toMatchObject({ veg: true, max_total: 299, allergens: ['peanut'] });
+    expect(selected.review.turn).toBeTruthy();
+    expect(await a.orders()).toHaveLength(0);
+    expect((await a.chat('haan')).order_id).toMatch(/^TG-/);
+    expect(await a.orders()).toHaveLength(1);
+  });
+
+  it('asks about unknown ingredients rather than dropping a restriction', async () => {
+    const a = await customer();
+    const r = await a.chat('Mujhe spicy veg khana chahiye peanuts aur kiwi ke bagair');
+    expect(r.error).toBe('clarify');
+    expect(r.choices).toBeUndefined();
+    expect(r.cart.lines).toEqual([]);
+    expect(r.review).toBeNull();
+  });
+});

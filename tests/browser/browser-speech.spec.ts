@@ -144,6 +144,24 @@ test('missing speech APIs keep typing and text available with cloud disabled', a
   await expect(page.getByLabel('Message Genie')).toBeEditable();
 });
 
+async function fakeMic(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: {
+        getUserMedia: async () => {
+          const ctx = new AudioContext();
+          await ctx.resume();
+          const osc = ctx.createOscillator();
+          const dest = ctx.createMediaStreamDestination();
+          osc.connect(dest);
+          osc.start();
+          return dest.stream;
+        },
+      },
+    });
+  });
+}
+
 for (const api of ['SpeechRecognition', '']) {
   test(
     'explicit Gemini recording after ' + (api ? 'browser error' : 'missing recognition'),
@@ -165,21 +183,7 @@ for (const api of ['SpeechRecognition', '']) {
         expect(r.request().postDataBuffer()?.readUInt32BE(0)).toBe(0x1a45dfa3);
         return r.fulfill({ json: { transcript: 'yes' } });
       });
-      await page.addInitScript(() => {
-        Object.defineProperty(navigator, 'mediaDevices', {
-          value: {
-            getUserMedia: async () => {
-              const ctx = new AudioContext();
-              await ctx.resume();
-              const osc = ctx.createOscillator();
-              const dest = ctx.createMediaStreamDestination();
-              osc.connect(dest);
-              osc.start();
-              return dest.stream;
-            },
-          },
-        });
-      });
+      await fakeMic(page);
       await page.goto('/');
       await button(page, 'Voice input').click();
       if (api) {
@@ -331,4 +335,56 @@ test('Hinglish voice browsing, ordinal, quantity and explicit checkout stay in s
   await expect(page.locator('.tracker')).toHaveCount(0);
   await button(page, 'Send message').click();
   await expect(page.locator('.tracker')).toBeVisible();
+});
+
+test('a busy Gemini leaves one attempt and Browser can search without replaying audio', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await speech(page);
+  await fakeMic(page);
+  let uploads = 0;
+  const sent: string[] = [];
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/api/chat') sent.push(r.postDataJSON().message);
+  });
+  await page.route('**/api/voice/status', (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        gemini: { enabled: true, limit: 3, remaining: 2 - uploads },
+        sarvam: { enabled: false },
+      },
+    }),
+  );
+  await page.route('**/api/voice/gemini/transcribe', async (r) => {
+    uploads++;
+    await r.fulfill({
+      status: 503,
+      json: { error: 'gemini_busy', providerStatus: 503, message: 'private details' },
+    });
+  });
+  await page.goto('/');
+  await button(page, 'Voice input').click();
+  await button(page, 'Google Gemini').click();
+  await button(page, 'Record with Gemini').click();
+  await page.getByRole('button', { name: /Stop recording · [1-9]/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText(/Gemini is busy.*503.*Browser/);
+  await expect(dialog).not.toContainText('private details');
+  await expect(dialog).toContainText('1 of 3 server attempts left');
+  expect(sent).toEqual([]);
+  await button(page, 'Browser').click();
+  await button(page, 'Start listening').click();
+  const phrase = 'Mujhe 300 rupaye ke andar kuch spicy vegetarian khana chahiye peanuts ke bagair.';
+  await page.evaluate(
+    (text) =>
+      (window as any).listener.onresult({
+        results: [{ isFinal: true, 0: { transcript: text } }],
+      }),
+    phrase,
+  );
+  await expect(page.locator('.result')).toHaveCount(3);
+  await expect(page.locator('aside')).toContainText('Your cart is empty');
+  await expect(page.locator('.approvals')).toHaveCount(0);
+  expect(sent).toEqual([phrase]);
+  expect(uploads).toBe(1);
 });

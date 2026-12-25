@@ -52,8 +52,24 @@ function readDraft(payload: unknown) {
   if (last?.type !== 'model_output') return;
   const parts = textParts.safeParse(last.content);
   if (!parts.success) return;
-  const value = JSON.parse(parts.data.map((part) => part.text).join(''));
+  // Accept a single complete JSON object, never a partial result, prose or a tool call.
+  const text = parts.data
+    .map((part) => part.text)
+    .join('')
+    .trim();
+  const value = JSON.parse(/^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text)?.[1] ?? text);
   return draft.safeParse(value).data;
+}
+
+// Keep the provider's response body, voice data and credentials out of diagnostics.
+function providerFailure(status: number) {
+  if (status === 401 || status === 403) return [502, 'gemini_access'] as const;
+  if (status === 404) return [502, 'gemini_model'] as const;
+  if (status === 408 || status === 504) return [504, 'gemini_timeout'] as const;
+  if (status === 400 || status === 413 || status === 415 || status === 422)
+    return [502, 'gemini_input'] as const;
+  if (status === 503) return [503, 'gemini_busy'] as const;
+  return [502, 'gemini_unavailable'] as const;
 }
 
 function audioType(bytes: Buffer, mime: string) {
@@ -106,6 +122,8 @@ export function installGeminiVoice(app: Express, auth: RequestHandler) {
           body: JSON.stringify({
             model: config.model,
             store: false,
+            // Short transcription needs little reasoning. Other models have different levels.
+            ...(config.model === 'gemini-helium' ? { generation_config: { thinking_level: 'minimal' } } : {}),
             input: [
               {
                 type: 'text',
@@ -125,16 +143,19 @@ export function installGeminiVoice(app: Express, auth: RequestHandler) {
           }),
         });
         if (!result.ok) {
-          await result.body?.cancel();
+          await result.body?.cancel().catch(() => {});
           if (result.status === 429) return res.status(429).json({ error: 'rate_limited' });
-          return res.status(502).json({ error: 'voice_unavailable' });
+          const [http, error] = providerFailure(result.status);
+          return res.status(http).json({ error, providerStatus: result.status });
         }
         const transcript = readDraft(await result.json());
         if (!transcript) return res.status(422).json({ error: 'unclear' });
         res.json(transcript);
-      } catch {
-        if (!closed.signal.aborted)
-          res.status(deadline.aborted ? 504 : 502).json({ error: 'voice_unavailable' });
+      } catch (error) {
+        if (closed.signal.aborted) return;
+        if (deadline.aborted || (error instanceof Error && error.name === 'TimeoutError'))
+          return res.status(504).json({ error: 'gemini_timeout' });
+        res.status(502).json({ error: error instanceof SyntaxError ? 'gemini_response' : 'gemini_network' });
       }
     },
   );

@@ -39,7 +39,7 @@ export function command(raw: string) {
   return raw;
 }
 export function mixed(raw: string) {
-  return /\b(?:jaise|jese|kuchh?|dikha sakt[aei]|khane ko|khaane ko|chahiye|chahie|dikhao|batao|andar|nahi|nahin|nhi|wala|wali|teekha|tikha|bhai|rupaye|rupay|haan|karo|kar do|kardo|pahla|pehla|dusra|teesra|bina|moongfali|shakahari)\b|[ऀ-ॿ]/i.test(
+  return /\b(?:jaise|jese|kuchh?|dikha sakt[aei]|khane ko|khaane ko|chahiye|chahie|dikhao|batao|andar|nahi|nahin|nhi|wala|wali|teekha|tikha|bhai|rupaye|rupay|haan|karo|kar do|kardo|pahla|pehla|dusra|teesra|bina|bagh?(?:ai|e)r|moongfali|shakahari)\b|[ऀ-ॿ]/i.test(
     raw,
   );
 }
@@ -62,7 +62,10 @@ const labels: Record<string, string> = {
   peanuts: 'peanut',
   moongfali: 'peanut',
   mungfali: 'peanut',
+  moongphali: 'peanut',
+  mungphali: 'peanut',
   groundnut: 'peanut',
+  groundnuts: 'peanut',
   anda: 'egg',
   ande: 'egg',
   egg: 'egg',
@@ -71,6 +74,7 @@ const labels: Record<string, string> = {
   milk: 'dairy',
   dairy: 'dairy',
   soy: 'soy',
+  soya: 'soy',
   gluten: 'gluten',
   shellfish: 'shellfish',
   kaju: 'tree nuts',
@@ -81,8 +85,14 @@ export function mixedSearch(raw: string): { message: string; filters?: Search; u
   let text = normalizeFood(raw)
     .replace(/\bmasala do se(?= (?:dikhao|chahiye|batao)\b)/g, 'masala dosa')
     .replace(/(\d),(?=\d{3})/g, '$1')
-    .replace(/\b([a-z]+),\s*(?=[a-z]+ (?:nahi|nahin|nhi|mat daalo)\b)/g, (s, item) =>
-      Object.hasOwn(labels, item) ? item + ' aur ' : s,
+    // Keep both word orders on the same list/unknown-ingredient path.
+    // "peanuts ke bagair" -> "peanuts nahi", "bagair peanuts ke" -> "bina peanuts ke".
+    .replace(/\bke (?:bagh?(?:ai|e)r|bina)\b/g, 'nahi')
+    .replace(/\bbagh?(?:ai|e)r\b/g, 'bina')
+    .replace(/\b(?:nahi|nahin|nhi) (?:hona|hone|honi) (?:chahiye|chahie)\b/g, 'nahi')
+    .replace(
+      /\b([a-z]+),\s*(?=[a-z]+(?:(?:,\s*| (?:aur|and|ya|or) )[a-z]+)* (?:nahi|nahin|nhi|mat daalo)\b)/g,
+      (s, item) => (Object.hasOwn(labels, item) ? item + ' aur ' : s),
     )
     .replace(/[,.!?।]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -127,7 +137,7 @@ export function mixedSearch(raw: string): { message: string; filters?: Search; u
     .replace(/\b\d+\s*(?:minutes?|mins?)\b/g, ' ')
     .replace(/\bwithout (?:tree nuts|[a-z]+)\b/g, ' ')
     .replace(
-      /\b(?:bhai|mujhe|mera|kuch|thoda|please|veg|vegetarian|jain|spicy|khana|khaana|food|meal|dikhao|batao|chahiye|chahie|suggest|karo|aur|show|me|in|something)\b/g,
+      /\b(?:bhai|mujhe|mera|kuchh?|thoda|please|veg|vegetarian|jain|spicy|khana|khaana|food|meal|dikhao|batao|chahiye|chahie|suggest|karo|aur|show|me|in|something)\b/g,
       ' ',
     )
     .replace(/\s+/g, ' ')
