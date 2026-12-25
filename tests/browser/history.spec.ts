@@ -184,3 +184,40 @@ test('a restaurant switch is explicit and independent of confirming checkout', a
   await page.getByRole('button', { name: 'No, keep cart' }).click();
   await expect(page.locator('.answer').last()).toContainText('No order placed');
 });
+
+test('the first typed search waits for demo startup and sends exactly once', async ({ page }) => {
+  // Hold only the startup request. Use the real session, chat stream and catalogue.
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route('**/api/demo/resume', async (route) => {
+    await gate;
+    await route.continue();
+  });
+  let posts = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/chat') posts++;
+  });
+  const input = page.getByLabel('Message Genie');
+  const send = page.getByRole('button', { name: 'Send message' });
+  try {
+    const restoring = page.waitForRequest('**/api/demo/resume');
+    await page.goto('/');
+    await restoring;
+    await expect(input).toBeVisible();
+    expect(await input.isEditable()).toBe(false);
+    await expect(send).toBeDisabled();
+    expect(posts).toBe(0);
+  } finally {
+    resume();
+  }
+  await expect(input).toBeEditable();
+  await input.fill('rave dosa');
+  await expect(send).toBeEnabled();
+  await input.press('Enter');
+  await expect(page.locator('.answer').last()).toContainText('Rava Dosa in Bengaluru');
+  await expect(input).toBeEditable();
+  expect(posts).toBe(1);
+  await expect(page.locator('.approvals')).toHaveCount(0);
+});

@@ -661,9 +661,10 @@ function App() {
                 <input
                   ref={input}
                   aria-label="Message Genie"
+                  readOnly={busy}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder="Ask Genie for a dish or meal…"
+                  placeholder={busy ? 'Please wait for Genie…' : 'Ask Genie for a dish or meal…'}
                   maxLength={1200}
                 />
                 <button
