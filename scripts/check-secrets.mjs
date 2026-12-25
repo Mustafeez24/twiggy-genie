@@ -13,7 +13,7 @@ function inspect(path, data, location) {
     .replaceAll('postgresql://USER:PASSWORD@HOST', '')
     .replaceAll('replace-with-a-long-random-secret', '');
   const key =
-    /npg_[a-z0-9_-]{9,}|AIza[a-z0-9_-]{34,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:ghp_|github_pat_|ev_)[a-z0-9_-]{15,}|postgres(?:ql)?:\/\/[^\s:@]+:[^\s@]+@|(?:GOOGLE_API_KEY|GEMINI_API_KEY|SARVAM_API_KEY|JWT_SECRET)[ \t]*=[ \t]*['"]?[a-z0-9_-]{20,}/i;
+    /npg_[a-z0-9_-]{9,}|AIza[a-z0-9_-]{34,}|\bAQ\.[a-z0-9_-]{30,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:ghp_|github_pat_|ev_)[a-z0-9_-]{15,}|postgres(?:ql)?:\/\/[^\s:@]+:[^\s@]+@|(?:GOOGLE_API_KEY|GEMINI_API_KEY|SARVAM_API_KEY|JWT_SECRET)[ \t]*=[ \t]*['"]?[a-z0-9_-]{20,}/i;
   if (key.test(text)) results.add(location);
 }
 try {

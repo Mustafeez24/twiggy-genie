@@ -122,3 +122,20 @@
   font-size: 13px;
   margin: 6px 0 0 27px;
 }
+.liveCaption {
+  padding: 12px;
+  background: #fff6ef;
+  border-left: 3px solid #e25121;
+  max-height: 7em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.listenRow:has(small) {
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.listenRow small {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #635951;
+}

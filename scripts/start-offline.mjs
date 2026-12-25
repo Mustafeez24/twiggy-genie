@@ -5,6 +5,7 @@ Object.assign(process.env, {
   GOOGLE_API_KEY: '',
   GEMINI_API_KEY: '',
   GEMINI_VOICE_ENABLED: 'false',
+  TWIGGY_ENABLE_LIVE: 'false',
   SARVAM_API_KEY: '',
   SARVAM_VOICE_ENABLED: 'false',
   SARVAM_FALLBACK_ENABLED: 'false',

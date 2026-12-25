@@ -12,7 +12,10 @@ Object.assign(process.env, {
 
 const { modelAvailable } = await import('../dist/src/agent/provider-budget.js');
 const { geminiVoiceStatus } = await import('../dist/src/gemini-voice.js');
+const { liveStatus } = await import('../dist/src/live-voice.js');
 console.log('[twiggy] provider opt-ins', {
+  liveCaptions: liveStatus().captions.remaining > 0,
+  liveReadout: liveStatus().read.remaining > 0,
   chat: modelAvailable(),
   transcription: geminiVoiceStatus().enabled,
 });

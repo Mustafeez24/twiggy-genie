@@ -4,6 +4,7 @@ import { auth, Modal } from './Account.js';
 import { canSpeak, dictate, recognition, spokenReply } from './browser-speech.js';
 import { adjustment } from '../agent/follow-ups.js';
 import { automaticFoodSearch } from '../food-language.js';
+import { startLive, type LiveMode } from './live-audio.js';
 import './voice.css';
 const languages = {
   'hi-IN': 'Hindi + English',
@@ -91,6 +92,22 @@ function explain(e: unknown) {
   return e instanceof Error && e.constructor === Error ? e.message : voiceError(0);
 }
 
+function useLiveBudget(mode: LiveMode) {
+  const [available, setAvailable] = useState<{ limit: number; remaining: number }>();
+  const [version, refresh] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/api/voice/live/status', { cache: 'no-store', signal: controller.signal })
+      .then((response) => response.json())
+      .then((data) => {
+        if (!controller.signal.aborted) setAvailable(data[mode]);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [mode, version]);
+  return [available, () => refresh((n) => n + 1)] as const;
+}
+
 export function VoiceDialog({
   token,
   close,
@@ -112,13 +129,32 @@ export function VoiceDialog({
   const [text, edit] = useState('');
   const [status, update] = useState<Status>();
   const browser = !!recognition();
-  const [choice, choose] = useState<'browser' | 'gemini' | 'sarvam'>();
+  const [choice, choose] = useState<'browser' | 'gemini' | 'sarvam' | 'live'>();
+  const [live, refreshLive] = useLiveBudget('captions');
+  const [partial, caption] = useState('');
   const sarvam = status?.sarvam ?? status;
   const gemini = status?.gemini;
   const method =
     choice ??
-    (browser ? 'browser' : gemini?.enabled ? 'gemini' : sarvam?.enabled || !gemini ? 'sarvam' : 'gemini');
-  const budget = method === 'gemini' ? gemini : method === 'sarvam' ? sarvam : undefined;
+    (browser
+      ? 'browser'
+      : gemini?.enabled
+        ? 'gemini'
+        : sarvam?.enabled
+          ? 'sarvam'
+          : live?.limit
+            ? 'live'
+            : gemini
+              ? 'gemini'
+              : 'sarvam');
+  const budget: Budget | undefined =
+    method === 'live' && live
+      ? { ...live, enabled: live.remaining > 0, reason: live.remaining ? undefined : 'request_limit' }
+      : method === 'gemini'
+        ? gemini
+        : method === 'sarvam'
+          ? sarvam
+          : undefined;
   const session = useRef<ReturnType<typeof dictate> | null>(null);
   const [seconds, tick] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -176,6 +212,29 @@ export function VoiceDialog({
     delivered.current = false;
     report('');
     tick(0);
+    if (method === 'live') {
+      set('permission');
+      caption('');
+      session.current = startLive(
+        token,
+        { mode: 'captions' },
+        {
+          ready: () => set('recording'),
+          partial: caption,
+          waiting: () => set('waiting'),
+          done: (value) => {
+            refreshLive();
+            received(value);
+          },
+          error: (message) => {
+            refreshLive();
+            report(message);
+            set('ready');
+          },
+        },
+      );
+      return;
+    }
     if (method === 'browser') {
       set('recording');
       try {
@@ -286,7 +345,7 @@ export function VoiceDialog({
           <Mic size={23} />
         </div>
         <h2>{phase === 'review' ? 'Review what Genie heard' : 'Talk to Genie'}</h2>
-        {phase === 'ready' && (gemini || sarvam?.enabled || sarvam?.reason) && (
+        {phase === 'ready' && (gemini || !!live?.limit || sarvam?.enabled || sarvam?.reason) && (
           <div className="speechMethods" role="group" aria-label="Recognition method">
             {browser && (
               <button
@@ -298,6 +357,18 @@ export function VoiceDialog({
                 }}
               >
                 Browser
+              </button>
+            )}
+            {!!live?.limit && (
+              <button
+                type="button"
+                aria-pressed={method === 'live'}
+                onClick={() => {
+                  choose('live');
+                  report('');
+                }}
+              >
+                Transcribe Live 1
               </button>
             )}
             {gemini && (
@@ -360,6 +431,7 @@ export function VoiceDialog({
                   report('');
                   update(undefined);
                   void refresh();
+                  refreshLive();
                 }}
               >
                 Check again
@@ -373,6 +445,18 @@ export function VoiceDialog({
           <>
             {method === 'browser' ? (
               <p>Speak in Indian English for up to 20 seconds. Your browser may process audio online.</p>
+            ) : method === 'live' ? (
+              <>
+                <p>
+                  Stream up to 20 seconds to Google as you speak. Closing stops the stream but can’t recall
+                  audio already sent.
+                </p>
+                {(phase === 'recording' || phase === 'waiting') && (
+                  <p className="liveCaption" aria-live="polite">
+                    {partial || 'Listening for your request…'}
+                  </p>
+                )}
+              </>
             ) : method === 'gemini' ? (
               <p>
                 Record a new clip in English or Hinglish. Stopping or reaching 20 seconds sends the clip to
@@ -423,15 +507,17 @@ export function VoiceDialog({
                 <Mic size={18} />
                 {method === 'browser'
                   ? 'Start listening'
-                  : method === 'gemini'
-                    ? 'Record with Gemini'
-                    : 'Start recording'}
+                  : method === 'live'
+                    ? 'Start live captions'
+                    : method === 'gemini'
+                      ? 'Record with Gemini'
+                      : 'Start recording'}
               </button>
             ) : phase === 'recording' ? (
               <button
                 className="primary"
                 onClick={() => {
-                  if (method === 'browser') {
+                  if (method === 'browser' || method === 'live') {
                     set('waiting');
                     session.current?.stop();
                     return;
@@ -441,11 +527,17 @@ export function VoiceDialog({
                 }}
               >
                 <Square size={14} fill="currentColor" />
-                {method === 'browser' ? 'Stop listening' : 'Stop recording · ' + seconds + 's'}
+                {method === 'browser' || method === 'live'
+                  ? 'Stop listening'
+                  : 'Stop recording · ' + seconds + 's'}
               </button>
             ) : (
               <p role="status">
-                {phase === 'permission' ? 'Waiting for microphone permission…' : 'Transcribing…'}
+                {phase === 'permission'
+                  ? method === 'live'
+                    ? 'Connecting your microphone…'
+                    : 'Waiting for microphone permission…'
+                  : 'Transcribing…'}
               </p>
             )}
           </>
@@ -453,7 +545,11 @@ export function VoiceDialog({
         {phase !== 'waiting' && budget?.limit != null && budget.remaining != null && (
           <small className="voiceBudget">
             {budget.remaining} of {budget.limit} server attempts left.{' '}
-            {method === 'gemini' ? 'Each Gemini clip uses one.' : 'Transcribing and listening each use one.'}{' '}
+            {method === 'live'
+              ? 'Each Live session uses one.'
+              : method === 'gemini'
+                ? 'Each Gemini clip uses one.'
+                : 'Transcribing and listening each use one.'}{' '}
             Failed attempts count.
           </small>
         )}
@@ -469,6 +565,41 @@ type Reply = { token: string; reply: string };
 
 export function Listen({ token, reply, sarvam }: Reply & { sarvam: boolean }) {
   const [playing, setPlaying] = useState(false);
+  const [live, refreshLive] = useLiveBudget('read');
+  const [phase, setPhase] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [notice, notify] = useState('');
+  const reader = useRef<ReturnType<typeof startLive> | null>(null);
+  const canRead = !!live?.limit && /(?:^|\n)1\. /.test(reply);
+  function stopLive() {
+    reader.current?.cancel();
+    reader.current = null;
+    setPhase('idle');
+  }
+  function playLive() {
+    if (reader.current) {
+      stopLive();
+      refreshLive();
+      return;
+    }
+    notify('');
+    setPhase('loading');
+    reader.current = startLive(
+      token,
+      { mode: 'read', reply },
+      {
+        ready: () => setPhase('playing'),
+        done: () => {
+          stopLive();
+          refreshLive();
+        },
+        error: (message) => {
+          stopLive();
+          notify(message);
+          refreshLive();
+        },
+      },
+    );
+  }
   const [failed, setFailed] = useState(false);
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
   function stop() {
@@ -482,6 +613,7 @@ export function Listen({ token, reply, sarvam }: Reply & { sarvam: boolean }) {
     const hide = () => {
       if (document.hidden) {
         stop();
+        stopLive();
         setPlaying(false);
       }
     };
@@ -489,6 +621,7 @@ export function Listen({ token, reply, sarvam }: Reply & { sarvam: boolean }) {
     return () => {
       document.removeEventListener('visibilitychange', hide);
       stop();
+      reader.current?.cancel();
     };
   }, [reply, token]);
   function toggle() {
@@ -523,7 +656,7 @@ export function Listen({ token, reply, sarvam }: Reply & { sarvam: boolean }) {
       setFailed(true);
     }
   }
-  if (!canSpeak() || failed) {
+  if ((!canSpeak() || failed) && !canRead) {
     if (sarvam) return <SarvamListen token={token} reply={reply} />;
     return (
       <div className="listenRow" role="status">
@@ -533,15 +666,36 @@ export function Listen({ token, reply, sarvam }: Reply & { sarvam: boolean }) {
   }
   return (
     <div className="listenRow">
-      <button
-        type="button"
-        aria-pressed={playing}
-        title="Read the latest reply in Indian English"
-        onClick={toggle}
-      >
-        {playing ? <Square size={13} /> : <Volume2 size={16} />}
-        {playing ? 'Stop audio' : 'Listen'}
-      </button>
+      {canSpeak() && !failed && (
+        <button
+          type="button"
+          disabled={phase !== 'idle'}
+          aria-pressed={playing}
+          title="Read the latest reply in Indian English"
+          onClick={toggle}
+        >
+          {playing ? <Square size={13} /> : <Volume2 size={16} />}
+          {playing ? 'Stop audio' : 'Listen'}
+        </button>
+      )}
+      {canRead && (
+        <>
+          <button
+            type="button"
+            disabled={playing || (!live?.remaining && phase === 'idle')}
+            aria-pressed={phase !== 'idle'}
+            onClick={playLive}
+            title="Send up to three menu options to Google for audio"
+          >
+            {phase !== 'idle' ? <Square size={13} /> : <Volume2 size={16} />}
+            {phase === 'idle' ? 'Gemini 4 Live' : phase === 'loading' ? 'Cancel Live' : 'Stop Live'}
+          </button>
+          <small>
+            Live sends up to 3 options to Google · {live?.remaining} left. Check the cards for exact details.
+          </small>
+          {notice && <span role="status">{notice}</span>}
+        </>
+      )}
     </div>
   );
 }

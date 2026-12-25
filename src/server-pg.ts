@@ -10,6 +10,7 @@ import * as commerce from './commerce-pg.js';
 import { handleMcp } from './mcp/server.js';
 import { chatStatus } from './agent/provider-budget.js';
 import { installGeminiVoice } from './gemini-voice.js';
+import { installLiveVoice } from './live-voice.js';
 import { installVoice } from './sarvam/voice.js';
 import { cities } from './preferences.js';
 import { chat, history, resetChat, invalidateReview } from './agent/chat.js';
@@ -72,6 +73,7 @@ function route(fn: (req: any) => Promise<any>) {
 }
 installVoice(app, auth);
 installGeminiVoice(app, auth);
+const attachLiveVoice = installLiveVoice(app, auth);
 app.get('/api/health', async (_req, res) => {
   try {
     await query('SELECT 1');
@@ -394,5 +396,6 @@ if (process.env.NODE_ENV !== 'test') {
     const address = server.address();
     if (address && typeof address !== 'string') console.log(`Twiggy Genie listening on ${address.port}`);
   });
+  attachLiveVoice(server);
 }
-export { app };
+export { app, attachLiveVoice };

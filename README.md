@@ -146,7 +146,7 @@ Open http://localhost:3000 for the built UI and API. Run MCP checks in a separat
 
 The pooled Neon URL goes in `DATABASE_URL`. Leave `DATABASE_URL_DIRECT` blank unless migrations need a separate direct connection. The seed verifies the ZIP checksum and reads JSON in memory. Repeating the seed preserves existing records.
 
-Only use `npm.cmd run migrate:sqlite` when importing your own legacy SQLite data. The optional test enabled by `CHECK_ORIGINAL_SQLITE_IMPORT=1` checks row count thresholds from the original development database. A fresh setup does not require private records.
+The app uses PostgreSQL. Only run `npm.cmd run migrate:sqlite` to import your own legacy SQLite data. The importer reads the file with Node 24’s built-in `node:sqlite` module in read-only mode. Installing Twiggy no longer requires compiling a separate SQLite driver on Windows. The optional test enabled by `CHECK_ORIGINAL_SQLITE_IMPORT=1` checks row count thresholds from the original development database. A fresh setup does not require private records.
 
 Commands: `npm.cmd run dev`, `npm.cmd run build`, `npm.cmd start`, `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run migrate`, `npm.cmd run migrate:sqlite`, `npm.cmd run seed`, `npm.cmd run db:status`, `npm.cmd run mcp:test`, `npm.cmd run persistence:test`, `npm.cmd run eval`, `npm.cmd run browser:test`.
 
@@ -282,7 +282,7 @@ Pass dietary exclusions and tighter budgets in `constraints` when searching and 
 
 ## Production provider settings
 
-`npm run start:production` uses server configuration only. Leave both opt-ins false, remove keys and keep both caps zero for an offline release. In an existing Render service, check its actual Start Command after syncing the Blueprint. An old `npm run start:offline` command disables cloud calls even with valid keys. `npm run check:modes` runs the compiled launchers with dummy keys and checks only the local readiness and voice status endpoints. It needs a seeded development database.
+`npm run start:production` uses server configuration only. Leave all provider opt-ins false, remove keys and keep all caps zero for an offline release. In an existing Render service, check its actual Start Command after syncing the Blueprint. An old `npm run start:offline` command disables cloud calls even with valid keys. `npm run check:modes` runs the compiled launchers with dummy keys and checks only the local readiness and voice status endpoints. It needs a seeded development database.
 
 | Setting | Chat planning | Optional audio transcription |
 | --- | --- | --- |
@@ -294,7 +294,7 @@ Pass dietary exclusions and tighter budgets in `constraints` when searching and 
 
 Both paths read a private `GEMINI_API_KEY`, falling back to `GOOGLE_API_KEY` if blank. Set only one. Both require an explicit model ID matching `gemini-` followed by letters, digits, dots, underscores or hyphens. Each cap must be a positive decimal integer from 1 to 99999 with no leading zeros. Missing or invalid settings disable that path. Attempts count before dispatch even on errors, including HTTP 429. Each counter is shared by all users of one process. A restart resets both counters, and another replica gets independent allowances. Public requests can exhaust them. These counters do not measure the Google project's credits or cap account charges.
 
-`TWIGGY_NO_MODEL=1` disables both Gemini paths. `start:production` disables Sarvam. `start:offline` explicitly clears all cloud keys and overrides provider flags for its own process. Both need PostgreSQL. To opt in later, first check the exact model and [project limits](https://aistudio.google.com/rate-limit) in AI Studio. Use verified free quota only. Enable the chosen path privately and restart. No model is selected automatically. A positive readiness flag means configuration and local allowance only. The trace shows actual planner attempts for the current turn. A search or an edit handled in code legitimately shows zero calls.
+`TWIGGY_NO_MODEL=1` disables all Gemini paths, including Live. `start:production` disables Sarvam. `start:offline` explicitly clears all cloud keys and overrides provider flags for its own process. Both need PostgreSQL. To opt in later, first check the exact model and [project limits](https://aistudio.google.com/rate-limit) in AI Studio. Use verified free quota only. Enable the chosen path privately and restart. No model is selected automatically. A positive readiness flag means configuration and local allowance only. The trace shows actual planner attempts for the current turn. A search or an edit handled in code legitimately shows zero calls.
 
 No Gemini call is needed for the checks below. `release:check` expects cloud paths off by default. On a separately configured server, pass `--mode gemini` for chat only, `--mode voice` for transcription only or `--mode both`. These checks send `X-Twiggy-No-Model: 1` for chat and never upload clips. Do not enable a provider simply to pass a mode check.
 
@@ -429,11 +429,55 @@ Use **Try Hinglish** to fill an editable example. Send “₹300 ke andar spicy 
 
 The release browser checks simulate Web Speech in Indian English. Verify permissions, transcription quality and audible output separately on the target device. The optional Gemini path requires an explicit recording and the server configuration described below.
 
-Use HTTPS or localhost. Choose the microphone beside **Send message**, then **Start listening**. Say “Hey, can you show me masala dosa and pav bhaji?” **Send food searches automatically** starts checked. A final food search goes straight into chat, including a completed Gemini or Sarvam transcript if you explicitly select a configured cloud method. Uncheck the box for draft review on every recording until you turn it back on or reload the page. Closing the dialog during capture discards the recording.
+Use HTTPS or localhost. Choose the microphone beside **Send message**, then **Start listening**. Say “Hey, can you show me masala dosa and pav bhaji?” **Send food searches automatically** starts checked. A final food search goes straight into chat, including a completed Gemini or Sarvam transcript if you explicitly select a configured cloud method. Uncheck the box for draft review on every recording until you turn it back on or reload the page. Closing the dialog discards unsent input. Live captions stream audio to Google during capture.
 
 “Add option 2”, “Switch restaurant” and “yes” still need a deliberate send. Check the transcript, choose **Use draft**, edit it if necessary and press **Send message**. A new search ends any pending checkout review. Request a fresh preview before approving. Above ₹2,000 you must approve twice.
 
 Choose **Listen** below the latest completed reply to read it aloud. Choose **Stop audio** to interrupt. Opening the microphone stops playback. Browser recognition and synthesis request Indian English (`en-IN`). The browser may use an online speech service. If speech is unsupported, permission is denied or playback fails, continue with text. There is no automatic microphone activation or cloud retry.
+
+### Optional Google Live voice
+
+Browser recognition and **Listen** remain available without Google credentials. The two streaming features use dedicated models on the Google Live API. Leave the existing planner and recorded clip model names alone.
+
+| Button | Model | What crosses the Google connection |
+| --- | --- | --- |
+| **Transcribe Live 1** in Voice input | [gemini-transcribe-live-1](https://ai.google.dev/gemini-api/docs/live-api/live-transcribe) | Up to 20 seconds of microphone audio as you speak, with fixed food vocabulary hints. Partial captions are display-only. |
+| **Gemini 4 Live** beside Listen on a new result list | [gemini-4-live](https://ai.google.dev/gemini-api/docs/models/gemini-4-live) | Up to three dish names, quantities, line prices and ETAs, reconstructed by the server. Google returns spoken audio. |
+
+**Enable privately.** Verify access, pricing and limits in [AI Studio](https://aistudio.google.com/rate-limit). Use one private server key in `GEMINI_API_KEY` or `GOOGLE_API_KEY`. Never put keys in the client, screenshots, Git or `VITE_*`. On Render use **Environment** on the web service with `npm run start:production`. Set these values separately. For local testing put them in the ignored `.env`, then restart with `npm.cmd run start:production` and open the exact origin set in `PUBLIC_BASE_URL`.
+
+```dotenv
+TWIGGY_NO_MODEL=0
+TWIGGY_ENABLE_LIVE=true
+GEMINI_TRANSCRIBE_LIVE_MAX_SESSIONS=2
+GEMINI_4_LIVE_MAX_SESSIONS=2
+```
+
+For a Live-only demo set `TWIGGY_ENABLE_GEMINI=false`, `GEMINI_VOICE_ENABLED=false` and leave Sarvam disabled. Setting the global shutdown switch to 0 also permits any other independently enabled features. Each Live cap accepts 1–100 sessions per Node process. Missing, zero or malformed values disable that model. All users share these limits. A Google connection attempt consumes one session even on error or early cancellation. Restarts reset the counters. Each new instance has fresh counters. Provider quotas and billing are separate. Set `TWIGGY_ENABLE_LIVE=false` and restart to disable both features. The offline and bounded launchers disable Live even if the environment enables it.
+
+**Check the release.** Install the lockfile with `npm.cmd ci --include=dev` first. With a seeded development database these checks use fake Google responses and synthetic audio. The new server tests use two local WebSockets. Never point browser tests at a database you cannot use for simulated orders.
+
+```powershell
+npm.cmd run typecheck
+npm.cmd run build
+npm.cmd run check:modes
+npm.cmd run test:threads -- tests/live-voice.integration.test.ts
+npm.cmd run browser:test -- live-audio.spec.ts browser-speech.spec.ts voice.spec.ts
+```
+
+After deploying, use this read-only PowerShell check. It consumes no Live session.
+
+```powershell
+$base = "https://twiggy-genie-l3on.onrender.com"
+Invoke-RestMethod "$base/api/ready" -TimeoutSec 120
+Invoke-RestMethod "$base/api/voice/live/status" -TimeoutSec 120 | ConvertTo-Json
+```
+
+`captions` and `read` show local limits and remaining attempts. They cannot establish access to Google. `model_enabled` concerns chat planning. The original `/api/voice/status` and release mode checks cover recorded clips separately.
+
+**Try it with a microphone.** Each step using Google spends an attempt. Open a private HTTPS window and choose **Try demo**. Open the mic, select **Transcribe Live 1** and choose **Start live captions**. Wait for the listening indicator, say “Show masala dosa under 300 rupees” and choose **Stop listening**. Only the final food search can auto-send. Uncheck automatic search to review all transcripts. Closing stops capture and discards unsent text. Google may already have received audio. Cart edits, restaurant changes and approvals require deliberate review and send.
+
+Under the latest dish cards, choose **Gemini 4 Live** to hear the options or **Stop Live** to interrupt. Generated speech can make mistakes. Always verify prices and menu labels on the cards. This control has no tools or authority to place orders. It does not establish a continuous conversation. If a model is unavailable, use **Browser**, **Listen** or text. There is no automatic retry. The chat trace counts planner calls separately from Live.
 
 ### Conversational search
 
